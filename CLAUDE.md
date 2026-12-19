@@ -6,7 +6,27 @@ For the system-level picture (service map, request lifecycle, always-on layers) 
 
 **Depends on fieldworks-core** (PyPI package, version-pinned per-service in each `requirements.txt`) as of the M8 port (v2.0.0): topology loading, specialist/orchestrator/Deadband prompts, LadybugDB/DuckDB/specialist-memory clients, and topology-builder's inference engine all come from the framework now. No framework logic remains in this repo — only topology.yaml/simulator.yaml config, thin MCP server wrappers, the Starlette backend, and the Vue 3 frontend. **MQTT/OPC-UA adapters** (fieldworks-core#14/#21, 2026-07-19): swapped from the old `mcp-servers/` Python submodule to the Rust `fieldworks-adapters` binaries (`mqtt-mcp`, `opcua-mcp`), installed via `cargo install` and spawned by the aggregator itself as stdio subprocesses (see `mcp-aggregator/backends.json`). The `mcp-servers` submodule is gone — nothing in this repo uses it anymore. `topology-builder/discovery.py`'s crawler still bypasses the aggregator entirely — its own direct paho-mqtt/asyncua clients, not MCP tool calls at all — pending fieldworks-core#22.
 
+## How work flows here
+
+1. **Intent** is a beads issue: problem, outcome, constraints, open questions.
+2. **Plan** before code. Features use the `plan-change` skill, which writes `docs/plans/<bead-id>-<slug>.md`; bugs use `fix-bug` (failing test first, then tests locked).
+3. **Build** against the plan. If the work departs from it, update the plan file in the same commit.
+4. **Verify**: `scripts/verify.sh` must end with `VERIFY OK`. Paste the output before calling anything done.
+5. **Review** against `REVIEW.md` before merge.
+
+Hooks in `.claude/hooks/` enforce some rules: no edits to `chat-ui/static/` or the `mcp-aggregator/server/` submodule, no deleting under `data/`, black on every edited `.py`, and no test edits while `.claude/state/tests-locked` exists. When the same mistake happens twice, add the correction here, or add a test or hook if it must always hold.
+
 ## Starting the stack
+
+**Fresh checkout (including a second plant's checkout):** every service dir needs its own `.venv`, since `uv run` won't create one from a bare `requirements.txt`. Missing venvs show up as `FAILED` + `ModuleNotFoundError` in start.sh's report:
+
+```bash
+for d in simulator mqtt-influx-bridge influxdb-mcp audit-mcp control-mcp memory-mcp topology-builder chat-ui mcp-aggregator/server; do
+  (cd "$d" && uv venv .venv && uv pip install -r requirements.txt)
+done
+(cd chat-ui/frontend && npm install)
+scripts/verify.sh --setup   # root .venv for tests/lint, matching CI
+```
 
 ```bash
 # 1. Infrastructure (Mosquitto :1883, InfluxDB :8086, Grafana :3000)
@@ -229,8 +249,11 @@ Rotate with `rotate_log()` (never `clear_log()`) — the new file's first record
 ## Testing
 
 ```bash
-pytest tests/
+scripts/verify.sh          # black, bandit, pytest; plus frontend checks if chat-ui/frontend changed vs main
+scripts/verify.sh --all    # always include frontend (vue-tsc, oxlint, eslint, vitest)
 ```
+
+Healthy output ends with `VERIFY OK` (pytest: ~470 passed in ~15s). It uses the root `.venv`, which holds every service's requirements the same way CI installs them. A bare `pytest` from a system Python fails at collection (`No module named 'anthropic'`). If a test fails, fix the code, not the test; never skip or delete a failing test.
 
 Key fixtures in `tests/conftest.py`: fresh LadybugDB from `schema.cypher` via `tmp_path`, seeded simulator, DuckDB connection. MCP tool functions called directly — no SSE transport. Agent loop tests (full Claude API round-trips) are a separate slow suite; don't run with unit suite.
 
@@ -248,7 +271,7 @@ npm run build        # outputs to ../static; backend picks it up immediately
 npm run dev          # http://localhost:5173
 
 # Tests:
-npm run test:unit    # Vitest (166 tests)
+npm run test:unit    # Vitest, watch mode (verify.sh uses `vitest run`)
 npm run type-check   # vue-tsc
 ```
 
