@@ -252,7 +252,8 @@ def log_action_proposed(
     previously nothing was written until the operator's Future resolved, so
     a restart (or a disconnected SSE client tearing down the generator)
     while awaiting left the proposal with no record at all, despite
-    CLAUDE.md's claim that denial has parity with approval in action_events.
+    the rule (CLAUDE.md, docs/ARCHITECTURE.md) that denial has parity with
+    approval in action_events.
     log_action_decision/log_action_outcome update this same row in place."""
     try:
         with _lock, _conn() as c:
