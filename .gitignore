@@ -51,3 +51,6 @@ enterprise/.pids/
 *.db
 .beads-credential-key
 .beads/proxieddb/
+
+# Claude Code per-session state (e.g. the fix-bug test lock)
+.claude/state/
