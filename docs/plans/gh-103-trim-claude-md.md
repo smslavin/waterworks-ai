@@ -1,6 +1,6 @@
 # Plan: Trim CLAUDE.md to session-critical rules
 
-Issue: #103 · Status: accepted · Accepted: 2026-12-19
+Issue: #103 · Status: done · Accepted: 2026-12-19
 
 ## Intent
 CLAUDE.md is 32.6 KB (~8k tokens) and loads into every session, mostly reference material
@@ -54,36 +54,36 @@ headings verbatim.
 Every invariant in today's CLAUDE.md and where it ends up. "Line" = one line in the new
 CLAUDE.md. Detail moves to the doc in the last column either way.
 
-| Rule | Ends up as | Detail moves to |
-|---|---|---|
-| Specialist FINDINGS block exact format; prefill fallback stays | line | — |
-| One FINDINGS/SUMMARY parser, `fieldworks.agents.verdict`; read the `verdict` event, never regex text | line + `test_phase8_chatui.py`, `test_verdict.py` | ARCHITECTURE |
-| Approval grant bound to exact args; drift refused | line + `test_approval_flow.py` | ARCHITECTURE |
-| All Cascade/single-agent tool calls dispatch through `tool_dispatch.ToolCall` | line + `test_approval_flow.py` | ARCHITECTURE |
-| Every `@mcp.tool` passes `annotations=`; unannotated = needs approval = hidden | line + `test_tool_policy.py` | ARCHITECTURE |
-| Only `set_setpoint`/`clear_fault` approvable; `write_tag` excluded in backends.json | line | ARCHITECTURE |
-| Needs adapters ≥ 1.0.5 and aggregator ≥ 2.0 for annotations | line | — |
-| Loopback by default; non-loopback needs `WATERWORKS_API_TOKEN` | line | ARCHITECTURE |
-| New route must be gated or on auth.py's reviewed-open list | line + `test_route_gates.py` | — |
-| Read auth.py's docstring before extending the gate | line | — |
-| Tailscale Serve requires `WATERWORKS_REQUIRE_TOKEN=1` | line | MOBILE |
-| Reactive alarm broadcast before its diagnosis | line + `test_mobile.py::test_critical_alarm_is_broadcast_before_cascade` | ARCHITECTURE |
-| Mobile page is read-only; never approves or resolves | line | MOBILE |
-| Cross-plant links are full navigations, never cross-origin calls | line (with SiteNav rule) | MOBILE, ARCHITECTURE |
-| Bump `CACHE` in `sw.js` when a mobile shell file changes | line | — |
-| Push: `pywebpush` blocks → run in executor; `VAPID_SUBJECT` is `mailto:` or bare `https://host` | line | MOBILE |
-| `AUDIT_KEY` set-but-invalid raises, never falls back to plaintext | line + `test_audit.py` | ARCHITECTURE |
-| `rotate_log()`, never `clear_log()` | line | ARCHITECTURE |
-| Enterprise orchestrator forces its own audit path | `test_m10_orchestrator_audit.py` | ARCHITECTURE |
-| `action_events` row inserted before awaiting the operator; abandoned rows swept at startup | line + `test_action_events.py` | ARCHITECTURE |
-| `operator_id` never names a person; trust mode always SUPERVISED | line + `test_operator_identity.py` | ARCHITECTURE |
-| Missing enterprise.yaml field is an error, never skipped (gh-83) | test in `tests/test_m10_*` (confirm which during build; if none, line) | ARCHITECTURE |
-| Federated read reports "unavailable", never empty history | `test_m10_query_history.py` | ARCHITECTURE |
-| memory-mcp defaults to real `data/`; override path env vars first | line | — |
-| Never `rm` under `data/`; dynamic graph layer is irrecoverable | line + `guard-data.sh` | — |
-| Services use `setup_logging` from fieldworks | kept in Key decisions + `test_service_logging.py` | — |
-| Don't edit `chat-ui/static/`, `mcp-aggregator/server/` | line + `guard-paths.sh` | — |
-| Topology-builder inference tests live in fieldworks-core | line (Testing) | — |
+| ✓ | Rule | Ends up as | Detail moves to |
+|---|---|---|---|
+| ✓ | Specialist FINDINGS block exact format; prefill fallback stays | line | — |
+| ✓ | One FINDINGS/SUMMARY parser, `fieldworks.agents.verdict`; read the `verdict` event, never regex text | line + `test_phase8_chatui.py`, `test_verdict.py` | ARCHITECTURE |
+| ✓ | Approval grant bound to exact args; drift refused | line + `test_approval_flow.py` | ARCHITECTURE |
+| ✓ | All Cascade/single-agent tool calls dispatch through `tool_dispatch.ToolCall` | line + `test_approval_flow.py` | ARCHITECTURE |
+| ✓ | Every `@mcp.tool` passes `annotations=`; unannotated = needs approval = hidden | line + `test_tool_policy.py` | ARCHITECTURE |
+| ✓ | Only `set_setpoint`/`clear_fault` approvable; `write_tag` excluded in backends.json | line | ARCHITECTURE |
+| ✓ | Needs adapters ≥ 1.0.5 and aggregator ≥ 2.0 for annotations | line | — |
+| ✓ | Loopback by default; non-loopback needs `WATERWORKS_API_TOKEN` | line | ARCHITECTURE |
+| ✓ | New route must be gated or on auth.py's reviewed-open list | line + `test_route_gates.py` | — |
+| ✓ | Read auth.py's docstring before extending the gate | line | — |
+| ✓ | Tailscale Serve requires `WATERWORKS_REQUIRE_TOKEN=1` | line | MOBILE |
+| ✓ | Reactive alarm broadcast before its diagnosis | line + `test_mobile.py::test_critical_alarm_is_broadcast_before_cascade` | ARCHITECTURE |
+| ✓ | Mobile page is read-only; never approves or resolves | line | MOBILE |
+| ✓ | Cross-plant links are full navigations, never cross-origin calls | line (with SiteNav rule) | MOBILE, ARCHITECTURE |
+| ✓ | Bump `CACHE` in `sw.js` when a mobile shell file changes | line | — |
+| ✓ | Push: `pywebpush` blocks → run in executor; `VAPID_SUBJECT` is `mailto:` or bare `https://host` | line (executor only; see Changes during build) | MOBILE |
+| ✓ | `AUDIT_KEY` set-but-invalid raises, never falls back to plaintext | line + `test_audit.py` | ARCHITECTURE |
+| ✓ | `rotate_log()`, never `clear_log()` | line | ARCHITECTURE |
+| ✓ | Enterprise orchestrator forces its own audit path | `test_m10_orchestrator_audit.py` | ARCHITECTURE |
+| ✓ | `action_events` row inserted before awaiting the operator; abandoned rows swept at startup | line + `test_action_events.py` | ARCHITECTURE |
+| ✓ | `operator_id` never names a person; trust mode always SUPERVISED | line + `test_operator_identity.py` | ARCHITECTURE |
+| ✓ | Missing enterprise.yaml field is an error, never skipped (gh-83) | `test_m10_diagnose_plant.py::test_site_missing_chat_ui_url_is_an_error_not_skipped` | ARCHITECTURE |
+| ✓ | Federated read reports "unavailable", never empty history | `test_m10_query_history.py` | ARCHITECTURE |
+| ✓ | memory-mcp defaults to real `data/`; override path env vars first | line | — |
+| ✓ | Never `rm` under `data/`; dynamic graph layer is irrecoverable | line + `guard-data.sh` | — |
+| ✓ | Services use `setup_logging` from fieldworks | kept in Key decisions + `test_service_logging.py` | — |
+| ✓ | Don't edit `chat-ui/static/`, `mcp-aggregator/server/` | line + `guard-paths.sh` | — |
+| ✓ | Topology-builder inference tests live in fieldworks-core | line (Testing) | — |
 
 Cut with no destination: Phase status (history; git log and closed issues hold it), the
 M8/adapter migration narrative, M9 description (one RAG paragraph goes to ARCHITECTURE).
@@ -139,3 +139,7 @@ M8/adapter migration narrative, M9 description (one RAG paragraph goes to ARCHIT
 - `scripts/verify.sh` ends with `VERIFY OK`.
 
 ## Changes during build
+- Size assertion added in step 2 with the link check, not step 5: it failed red against the old file until the rewrite, which made the target visible from the start.
+- `VAPID_SUBJECT`'s format stays in docs/MOBILE.md only, not as a CLAUDE.md line: `GET /api/push/key` returns a 503 naming what to set, so the mistake explains itself. Saved ~120 bytes toward the budget.
+- Repo-structure enterprise/ notes went to ARCHITECTURE.md's new "Multi-plant (M10)" section; nothing was copied into ARCHITECTURE.md from README's tree (per Rejected alternatives).
+- Final CLAUDE.md: 12,427 bytes (from 32,584).

@@ -121,10 +121,14 @@ model-provider dependency. The orchestrator writes its own audit log,
    backend intercepts the call before it reaches the aggregator, streams an
    `action_proposed` event to the frontend, and blocks on a `Future`
    (`control.py`) until the operator approves or denies via
-   `/api/action/respond`. Both outcomes are logged to `action_events` with
-   equal detail — a denial has the same audit shape as an approval.
+   `/api/action/respond`. Approval stamps a one-time execution grant; the
+   execution call Cascade then makes runs only if it presents and consumes
+   a matching grant (see [Approval flow and grants](#approval-flow-and-grants)).
+   Both outcomes are logged to `action_events` with equal detail — a denial
+   has the same audit shape as an approval.
 7. **Every tool call and result** is written to `chat-ui/audit.jsonl`
-   (AES-256-GCM + SHA-256 hash chain if `AUDIT_KEY` is set) and to
+   (AES-256-GCM per record and an HMAC-SHA256 hash chain keyed under
+   `AUDIT_KEY`, if set; see [Audit log](#audit-log-and-action_events)) and to
    `metrics.db` (session summaries, per-turn token/latency metrics,
    per-plant status rollups). `audit-mcp` reads the same `metrics.db` to
    answer `list_incidents`/`query_history`/etc.
@@ -153,6 +157,182 @@ model-provider dependency. The orchestrator writes its own audit log,
   `STATUS_HEARTBEAT_MAX_STALE_TICKS` ticks as a backstop — `monitor.py` only
   sees numeric excursions, not discrete equipment state, so it can't be
   trusted alone to decide "nothing changed."
+
+## Approval flow and grants
+
+1. The model calls `control__propose_action(...)`; the backend intercepts it
+   before it reaches the aggregator.
+2. The backend streams `action_proposed` over SSE; the frontend shows the
+   approval dialog.
+3. **Approve:** `control.py` stamps a one-time execution grant (session +
+   tool + exact args, hashed). The model then calls the execution tool, and
+   the backend refuses it unless a matching grant is presented and consumed.
+   The result is logged to `action_events`.
+4. **Deny:** the backend injects "operator denied: [action]" back to the
+   model, which responds; the denial is logged with the same shape.
+
+Approval alone executes nothing — the grant does, and it is bound to the
+exact target/attribute/value proposed. A drifted execution call (rounded
+value, different target) is refused, not silently coerced.
+
+**What a model is offered** is decided by MCP tool annotations
+(`control.requires_approval`, MCP spec defaults): a tool needs approval
+unless it declares `readOnlyHint=true` or `destructiveHint=false`. Only
+`control__set_setpoint` and `control__clear_fault` can be approved, so every
+other tool that needs approval (`influxdb__write_point`, anything
+unannotated) is filtered out of every model's tool list. The
+fieldworks-adapters binaries declare annotations from 1.0.5 on
+(fieldworks-adapters#15); an older mqtt-mcp/opcua-mcp declares none, so its
+reads disappear from models and `mcp_client` logs a reinstall warning.
+mcp-aggregator v2.0+ forwards annotations; an older one makes every tool look
+unannotated, and `mcp_client` logs a warning. `write_tag` is also excluded at
+the aggregator in `backends.json`, as a second guard.
+
+**One dispatch path.** `chat-ui/tool_dispatch.py` (`ToolCall`) holds
+`propose_action` interception, gated execution, plain tool calls, their audit
+records and UI events, and history truncation. Single-agent mode
+(`claude_loop.py`) and both Cascade paths in multi-agent mode
+(`multi_agent_loop._cascade_rounds`, used by the post-fan-out synthesis and
+by follow-up questions) dispatch through it, so a fix to the approval path
+lands once. Specialists don't: they are never offered control tools.
+`tests/test_approval_flow.py` runs every approval scenario through all three
+paths.
+
+**Network exposure.** chat-ui and the simulator's control plane (`:8090`)
+bind to loopback (`BIND_HOST`, default `127.0.0.1`), so nothing off-host can
+reach the approval endpoint, control writes or the audit log by default.
+Exposing chat-ui requires `WATERWORKS_API_TOKEN` on every route that changes
+state or returns operator content (`chat-ui/auth.py`): a bearer header or
+`?token=` query param, compared with `secrets.compare_digest`. The other
+routes stay open by review; `auth.py`'s docstring says which and why, and
+`tests/test_route_gates.py` fails for any new route that is neither gated nor
+on the reviewed open list. The desktop opens `/audit` and `/metrics` with
+`?token=`, since a new tab can't carry the header. If the token is unset, the
+server generates one at startup and logs it. This is a demo-scope
+shared-secret gate, not a login system.
+
+**Reactive alarms go out before their diagnosis.** Both tiers broadcast the
+alarm (`reactive_warning` / `reactive_critical`, `content: null`) as soon as
+Deadband escalates, then `reactive_warning_update` /
+`reactive_critical_update` with Cascade's text. Criticals used to wait for
+Cascade, which can block up to 5 minutes (`_ACTION_APPROVAL_TIMEOUT`) on a
+proposed action, so the most urgent alarms arrived last.
+`tests/test_mobile.py::test_critical_alarm_is_broadcast_before_cascade` pins
+the order.
+
+## Audit log and action_events
+
+**`chat-ui/audit.jsonl`**: AES-256-GCM per record, HMAC-SHA256 hash chain
+keyed under `AUDIT_KEY` (base64, 32 bytes). Unset is allowed (plaintext, dev
+mode, logs a WARNING). Set but invalid (bad base64, wrong length,
+`cryptography` not installed) raises at import rather than falling back to
+plaintext. `AUDIT_REQUIRE_ENCRYPTION=1` refuses to start without a valid key.
+The first record of every process is `audit_log_opened`, naming the active
+mode.
+
+The enterprise orchestrator reuses the module with its own file,
+`enterprise/orchestrator/audit.jsonl` (`ENTERPRISE_AUDIT_LOG_PATH`
+overrides). It forces `AUDIT_LOG_PATH` before importing `audit`, so a root
+`.env` that points `AUDIT_LOG_PATH` at a plant's log can't redirect
+enterprise sessions into it (`tests/test_m10_orchestrator_audit.py`).
+
+**Rotation.** `rotate_log()` (never `clear_log()`) starts a new file whose
+first record carries the archived file's final hash as its `prev`, so the
+chain spans the rotation. `python audit_verify.py <log> --prev-file
+<archive>` checks it end to end; without `--prev-file` it checks a single
+file (record 1's non-empty `prev` shows it isn't a from-scratch log).
+`verify()` also checks `seq` for gaps, catching a record deleted from the
+middle even if the editor re-chained the file. Deletions off the *end* of a
+file aren't detectable this way, since nothing references what's missing;
+that needs an external anchor and is out of scope.
+
+**`action_events`** (per-action compliance rows in `metrics.db`) has parity
+between the proposal and every later state:
+
+- `log_action_proposed()` inserts a `pending`/`pending` row *before* the
+  operator's answer is awaited. (The loops used to insert it after, so a
+  restart mid-approval left no record of the proposal.)
+- `log_action_decision()` updates it once answered; a denial settles
+  `outcome='not_executed'` immediately.
+- `log_action_outcome()` records the real execution result (`ok` /
+  `failed: <error>`) once the grant from `control.py` is consumed.
+- `session_store.recover_abandoned_actions()` runs at `backend.py` startup
+  and sweeps any row still `pending` from a previous process, whose
+  in-memory `control.py` Future is gone and will never resolve.
+
+**Who decided** (spec v0.3, gh-82): each decided row records `operator_id`
+and `auth_method` from `auth.approver()`. Neither names a person, because
+nothing here authenticates one: `shared-token` when chat-ui is exposed (the
+approval proves someone held `WATERWORKS_API_TOKEN`), `local-console` on
+loopback (no token is checked; it proves access to the host), both with
+`auth_method='shared_credential'`. A pending, timed-out or
+`abandoned_restart` row names no one (NULL). `log_action_decision()` runs
+fieldworks-core's `check_approver()` before writing; the `action_decision`
+audit record and the granted execution's `tool_result` carry the same two
+fields. A pre-gh-82 database's `operator_id NOT NULL DEFAULT 'operator_01'`
+column is dropped on startup, placeholder values and all, and replaced.
+
+**Trust mode.** At startup `backend._log_trust_mode()` writes
+`trust_mode_configured`: always `SUPERVISED`, since the approval flow always
+intercepts, with topology.yaml's `facility.trust_mode` beside it as
+`configured_trust_mode` and a warning if it asks for anything else.
+
+## Multi-plant (M10)
+
+**Ports and checkouts.** Every port except the enterprise layer's is
+per-plant: a second plant runs a full second checkout whose `.env` overrides
+each one. The enterprise layer (`enterprise/`) runs once, with its own
+`start.sh`/`stop.sh`/`restart.sh`. Its `start.sh` runs
+`fieldworks validate-enterprise` first, which checks that each
+`topology_file`'s `facility.site_id` matches its `enterprise.yaml` entry.
+
+**Registry.** `enterprise.yaml` lists regions → sites (`site_id`,
+`topology_file`, `chat_ui_url`); the schema and rules are
+`fieldworks.enterprise`'s (spec Part V). `enterprise/plant_registry.py`
+chooses which file to read (`ENTERPRISE_FILE`); loading and validation are
+`fieldworks.enterprise.load`, and a site missing a required field is an
+error, never skipped (gh-83).
+
+**History.** `query_history_mcp` reads every plant's own audit-mcp by calling
+each plant's aggregator directly — audit data doesn't need
+`diagnose_plant_mcp`'s stricter no-direct-access guarantee. The fan-out is
+`fieldworks.enterprise.federated_read`: plants that didn't answer come back
+under `"unavailable"`, never as an empty history.
+
+**SiteNav.** `chat-ui/backend.py` exposes `GET /api/site` (this plant's
+`SITE_ID`/`SITE_NAME`/`REGION_NAME`) and `GET /api/sites`, a server-side
+proxy of the orchestrator's `/api/sites`, so the orchestrator URL stays
+backend config rather than a second CORS surface. `SiteNav.vue` seeds
+`stores/ui.ts`'s `activeSite`/`activeRegion` from these and lists the real
+sites. **Switching sites is a full browser navigation** to the target plant's
+own `chat_ui_url`, not an in-app API repoint, so no CORS opens between plant
+origins on a system with an actuation path (`control-mcp`'s `set_setpoint`).
+Only this plant's own area-status dots are real (from `stores/topology.ts`);
+other plants show none, since no live cross-plant health fetch exists. Live
+in-app switching (the CORS-based version) is deferred: smslavin/waterworks-ai#7.
+
+**Fast status path.** `status_heartbeat.py` (see
+[Always-on layers](#always-on-layers-no-operator-question-required)) caches
+its diagnosis via `session_store.upsert_plant_status()`, served as
+`GET /api/plant-status` and proxied to the orchestrator as
+`diagnose_plant_mcp`'s `get_plant_status(site_id)`. The orchestrator uses it
+for overview and status questions and reaches for the slow live
+`diagnose_plant` only to drill down: measured live at 28 s against 1–5+ min
+for an "overall status across the enterprise" question. `status_level` is
+always parsed from the cached narrative, never from `monitor.py`'s threshold
+check, which sees only numeric excursions (live testing showed it disagree
+with a real diagnosis). The threshold check only decides *when* to pay for a
+real check; `STATUS_HEARTBEAT_MAX_STALE_TICKS` (default 4 × 15 min = 1 h) is
+the backstop for what it can't see.
+
+## Knowledge documents (RAG)
+
+`memory-mcp` wraps `fieldworks.memory.KnowledgeClient` (DuckDB + VSS, local
+`fastembed` embeddings by default) beside the graph and analytical clients.
+Facility docs (`.md`/`.txt`/`.pdf`) in `data/knowledge-docs/` are ingested on
+every `memory-mcp` boot (content-hash change detection skips unchanged files)
+and exposed as `memory__query_knowledge` to every specialist. The example
+docs that ship in the repo give the demo something to retrieve out of the box.
 
 ## Topology as source of truth
 

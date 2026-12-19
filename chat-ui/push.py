@@ -7,7 +7,7 @@ here; notify() picks those three and sends them to every subscribed device.
 
 Needs a secure context: service workers and the Push API don't exist over
 plain http on a LAN IP, and iOS (16.4+) also needs the page added to the
-homescreen. CLAUDE.md describes putting Tailscale Serve in front of
+homescreen. docs/MOBILE.md describes putting Tailscale Serve in front of
 chat-ui, with WATERWORKS_REQUIRE_TOKEN=1 so the token gate stays on.
 
 VAPID keys are generated on first use and kept at VAPID_KEY_PATH (default:
