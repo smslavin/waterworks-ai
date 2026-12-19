@@ -1,9 +1,9 @@
 # Plan: <title>
 
-Bead: <bead-id> · Status: draft | accepted | done · Accepted: <YYYY-MM-DD>
+Issue: #<n> · Status: draft | accepted | done · Accepted: <YYYY-MM-DD>
 
 ## Intent
-One or two sentences: the problem and the outcome, as in the bead.
+One or two sentences: the problem and the outcome, as in the issue.
 
 ## Files that change
 - `path/to/file.py`: what changes

@@ -54,3 +54,7 @@ enterprise/.pids/
 
 # Claude Code per-session state (e.g. the fix-bug test lock)
 .claude/state/
+
+# Retired beads tracker (local DB kept, not tracked). Work items live in GitHub issues.
+.beads/
+.beads.gate.lock

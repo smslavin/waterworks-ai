@@ -12,7 +12,7 @@ finding with its pass.
   `@mcp.tool` declare `annotations=`? Does every new chat-ui route appear in
   `auth.py`'s gated or reviewed-open lists? Does anything write under `data/` or the
   real `audit.jsonl` from a test?
-- **Plan compliance**: the diff matches `docs/plans/<bead-id>-*.md`: files, order, proof.
+- **Plan compliance**: the diff matches `docs/plans/gh-<n>-*.md` for the issue the PR closes: files, order, proof.
   Unplanned files changed, or "Proof" items not demonstrated, are Important.
 - **Boundaries**: framework logic added here that belongs in fieldworks-core;
   edits to anything under "Don't relitigate these" / "What not to touch" in CLAUDE.md;
