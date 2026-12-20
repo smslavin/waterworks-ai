@@ -179,8 +179,8 @@ def build_system_prompt(process_units: str, alarm_history: str) -> str:
     return _SYSTEM_PROMPT_BASE.format(
         process_units=process_units,
         alarm_history=alarm_history,
-        findings_block=verdict.FINDINGS_BLOCK,
-        summary_block=verdict.SUMMARY_BLOCK,
+        findings_instruction=verdict.FINDINGS_INSTRUCTION,
+        summary_instruction=verdict.SUMMARY_INSTRUCTION,
         mqtt_topic_root=_PLANT_TOPIC_ROOT,
     )
 
@@ -271,18 +271,12 @@ Use audit tools to answer questions about past incidents and decisions:
   query_history(start, end, equipment)         → Narrative-ready time range query{alarm_history}
 
 ── Diagnostic output format ───────────────────────────────────────────────────
-When diagnosing a specific piece of equipment, end your response with this block:
-{findings_block}
+When diagnosing a specific piece of equipment, use the FINDINGS block:
+{findings_instruction}
 
 When answering an area-wide or plant-wide status query (not a single piece of
-equipment), START your response with this block instead, before any detailed
-breakdown — you already have everything you read from tools this turn, so lead
-with the conclusion rather than building up to it:
-{summary_block}
-
-Detailed reasoning, tables, and recommendations belong after this block, not
-before it — the block must never be pushed to the end where it risks being cut
-off by the response length limit.
+equipment), use the SUMMARY block instead:
+{summary_instruction}
 
 Omit both blocks for general conversation or follow-up questions that do not
 constitute a fresh equipment diagnosis or a status overview."""

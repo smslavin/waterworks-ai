@@ -48,8 +48,6 @@ data: {"type": "text", "text": "NGS:\nStatus: Anomaly Det"}
 
 data: {"type": "text", "text": "ected\nConfidence: 0.7\nKe"}
 
-data: {"type": "verdict", "kind": "findings", "status": "Anomaly Detected", "confidence": 0.7, "overview": null, "points": [], "block": "FINDINGS:\nStatus: Anomaly Detected\nConfidence: 0.7"}
-
 data: {"type": "text", "text": "y observations:\n- Runnin"}
 
 data: {"type": "text", "text": "g = 0 while flow, pressu"}
@@ -76,7 +74,7 @@ data: {"type": "text", "text": " tag.\n- No control actio"}
 
 data: {"type": "text", "text": "n proposed.\n"}
 
-data: {"type": "verdict", "kind": "findings", "status": "Anomaly Detected", "confidence": 0.7, "overview": null, "points": ["Running = 0 while flow, pressure and power show the pump moving water.", "Flow is back in the normal band after the 17:30\u201317:47 low-flow episode.", "No sign of the earlier suction starvation recurring.", "Most likely a faulty or stale Running status tag.", "No control action proposed."], "block": "FINDINGS:\nStatus: Anomaly Detected\nConfidence: 0.7\nKey observations:\n- Running = 0 while flow, pressure and power show the pump moving water.\n- Flow is back in the normal band after the 17:30\u201317:47 low-flow episode.\n- No sign of the earlier suction starvation recurring.\n- Most likely a faulty or stale Running status tag.\n- No control action proposed."}
+data: {"type": "verdict", "kind": "findings", "status": "Anomaly Detected", "status_note": null, "confidence": 0.7, "overview": null, "points": ["Running = 0 while flow, pressure and power show the pump moving water.", "Flow is back in the normal band after the 17:30\u201317:47 low-flow episode.", "No sign of the earlier suction starvation recurring.", "Most likely a faulty or stale Running status tag.", "No control action proposed."], "block": "FINDINGS:\nStatus: Anomaly Detected\nConfidence: 0.7\nKey observations:\n- Running = 0 while flow, pressure and power show the pump moving water.\n- Flow is back in the normal band after the 17:30\u201317:47 low-flow episode.\n- No sign of the earlier suction starvation recurring.\n- Most likely a faulty or stale Running status tag.\n- No control action proposed."}
 
 data: {"type": "done", "input_tokens": 1200}
 

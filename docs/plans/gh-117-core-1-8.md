@@ -1,6 +1,6 @@
 # Plan: Move to fieldworks-core 1.8.0
 
-Issue: #117 · Status: accepted · Accepted: 2026-12-20
+Issue: #117 · Status: done · Accepted: 2026-12-20
 
 ## Intent
 fieldworks-core 1.8.0 (PyPI, 2026-12-20) fixes the verdict parser bugs behind #112 and session 217:
@@ -77,3 +77,12 @@ This repo should require 1.8.0 where it parses or prompts for verdicts, get the 
 - **`scripts/verify.sh --all`** ends with `VERIFY OK`.
 
 ## Changes during build
+- **`chat-ui/verdict.py`** also re-exports `SUMMARY_INSTRUCTION`; it re-exported `FINDINGS_INSTRUCTION` only, and `claude_loop` reaches core's names through it.
+- **`Verdict.status_note` is optional** in `stores/chat.ts` (`status_note?: string | null`), not required. The enterprise region proxy forwards other plants' verdict events as they are, and a plant still on an older core sends none.
+- **The whole-answer fixture shows 6 points, not 2.** The plan miscounted: the fixture's block has 6 top-level bullets. Six is at the display cap, so all six show. The well-formed fixture now records a single complete verdict instead of an early 0-point one followed by the full one, which is the #52 fix in action.
+- **Browser check against the running stack, with chat-ui restarted on 1.8.0:**
+  - whole-answer plus a follow-up: "Normal" with "recovered from an earlier fault episode" under it, 6 points, and the note kept on the earlier turn's card;
+  - well-formed plus two follow-ups: unchanged;
+  - one `--live` single-agent diagnosis of RawWater_01: about 2,250 characters of analysis, then a FINDINGS block with a bare status and 5 one-line bullets, sent as a single verdict event.
+- **Not in the plan: CLAUDE.md.** A one-off preview script imported `claude_loop` (and so `audit`) without `AUDIT_LOG_PATH`. It wrote one plaintext `audit_log_opened` record (seq 1, 2026-12-20T20:44:02Z) to the real `chat-ui/audit.jsonl`, breaking the hash chain at that line. The record was left in place: an audit log isn't edited. It's the second time this class has bitten (after gh-106's tests), so CLAUDE.md's smoke-testing section now says to set `AUDIT_LOG_PATH` for any script that imports chat-ui modules.
+- **`scripts/verify.sh --all`:** 486 pytest, 254 vitest, `VERIFY OK`.
