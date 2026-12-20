@@ -5,6 +5,18 @@ export type FlyoutKey = 'notif' | 'health' | 'faults' | 'settings' | null
 export type PanelKey = 'node' | 'area' | 'plant' | null
 export type CrumbLevel = 'plant' | 'region' | 'enterprise'
 
+/** localStorage key for the pinned-drawer setting (gh-101). Only whether
+ *  pinning is on survives a reload, not which panel was open. */
+export const PANEL_PINNED_KEY = 'waterworks.panelPinned'
+
+function readPanelPinned(): boolean {
+  try {
+    return localStorage.getItem(PANEL_PINNED_KEY) === '1'
+  } catch {
+    return false // storage blocked (private mode): pinning just starts off
+  }
+}
+
 export const useUIStore = defineStore('ui', () => {
   // Config mode: operational view ↔ topology builder
   const configMode = ref(false)
@@ -13,6 +25,10 @@ export const useUIStore = defineStore('ui', () => {
   const activeNodeId = ref<string | null>(null)
   const activeArea = ref<string | null>(null)
   const activePanel = ref<PanelKey>(null)
+
+  // Pinned: the open panel renders in the right-side drawer instead of
+  // floating beside its node (gh-101). A display mode, not a selection.
+  const panelPinned = ref(readPanelPinned())
 
   // Icon strip flyout
   const activeFlyout = ref<FlyoutKey>(null)
@@ -80,6 +96,26 @@ export const useUIStore = defineStore('ui', () => {
     siteNavOpen.value = false
   }
 
+  function togglePanelPin() {
+    panelPinned.value = !panelPinned.value
+    try {
+      localStorage.setItem(PANEL_PINNED_KEY, panelPinned.value ? '1' : '0')
+    } catch {
+      // storage blocked: the setting lasts for this page only
+    }
+  }
+
+  /** A click on empty canvas. A floating panel closes; a pinned one stays,
+   *  or every stray click would undo the pin. Escape still closes it. */
+  function canvasClicked() {
+    if (!panelPinned.value) {
+      dismissPanels()
+      return
+    }
+    activeFlyout.value = null
+    siteNavOpen.value = false
+  }
+
   function setActiveSite(site: string, region: string) {
     activeSite.value = site
     activeRegion.value = region
@@ -122,6 +158,9 @@ export const useUIStore = defineStore('ui', () => {
     activeNodeId,
     activeArea,
     activePanel,
+    panelPinned,
+    togglePanelPin,
+    canvasClicked,
     activeFlyout,
     siteNavOpen,
     approvalOpen,

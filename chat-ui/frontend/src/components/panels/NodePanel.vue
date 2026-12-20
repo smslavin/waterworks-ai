@@ -6,6 +6,7 @@ import { useNodePanel } from '@/composables/useNodePanel'
 import { usePanelStream } from '@/composables/usePanelStream'
 import { renderText } from '@/utils/renderText'
 import SaveInsight from './SaveInsight.vue'
+import PinButton from './PinButton.vue'
 
 const ui = useUIStore()
 const topo = useTopologyStore()
@@ -42,6 +43,7 @@ const verdictClass = computed(() => `verdict-${statusKey.value}`)
 const statusText = computed(() => statusLine(`${activeNode.value?.specialist ?? ''} · complete`))
 
 async function reposition() {
+  if (ui.panelPinned) return
   await nextTick()
   const nodeEl = document.querySelector<HTMLElement>(`[data-id="${ui.activeNodeId}"]`)
   if (nodeEl) positionPanel(nodeEl)
@@ -49,6 +51,8 @@ async function reposition() {
 
 watch(analysisExpanded, reposition)
 watch(streamDone, (done) => { if (done && ui.activeNodeId) reposition() })
+// Unpinned while open: float it beside its node again.
+watch(() => ui.panelPinned, (pinned) => { if (!pinned && ui.activeNodeId) reposition() })
 
 watch(() => ui.activeNodeId, async (newId) => {
   if (!newId) return
@@ -56,9 +60,7 @@ watch(() => ui.activeNodeId, async (newId) => {
   classifyOpen.value = false
   reset()
 
-  await nextTick()
-  const nodeEl = document.querySelector<HTMLElement>(`[data-id="${newId}"]`)
-  if (nodeEl) positionPanel(nodeEl)
+  await reposition()
 
   const node = topo.nodeById(newId)
   if (!node) return
@@ -67,21 +69,24 @@ watch(() => ui.activeNodeId, async (newId) => {
 </script>
 
 <template>
+  <Teleport defer to="#panel-drawer" :disabled="!ui.panelPinned">
   <div
     id="node-panel"
     class="float-panel"
     :class="{
       visible,
+      docked: ui.panelPinned,
       'is-critical': isCritical,
       'is-warning': isWarning,
       'is-pending': isPendingApproval,
     }"
-    :style="{ top: `${panelTop}px`, left: `${panelLeft}px`, maxHeight: panelMaxHeight ? `${panelMaxHeight}px` : undefined }"
+    :style="ui.panelPinned ? undefined : { top: `${panelTop}px`, left: `${panelLeft}px`, maxHeight: panelMaxHeight ? `${panelMaxHeight}px` : undefined }"
     @click.stop
   >
-    <div class="panel-arrow" :class="{ right: arrowSide === 'right' }" />
+    <div v-if="!ui.panelPinned" class="panel-arrow" :class="{ right: arrowSide === 'right' }" />
 
     <div class="panel-header">
+      <PinButton />
       <span
         class="panel-badge"
         :class="{
@@ -177,6 +182,7 @@ watch(() => ui.activeNodeId, async (newId) => {
       </button>
     </div>
   </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -205,6 +211,20 @@ watch(() => ui.activeNodeId, async (newId) => {
   transition: opacity 0.18s, visibility 0s;
 }
 
+
+/* Pinned into the drawer (gh-101): fills it, no floating chrome. */
+.float-panel.docked {
+  position: static;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.float-panel.docked:not(.visible) { display: none; }
+
 .float-panel.is-critical { border-color: var(--color-error); }
 .float-panel.is-warning  { border-color: var(--color-warn); }
 .float-panel.is-pending  { border-color: #a855f7; }
@@ -230,7 +250,8 @@ watch(() => ui.activeNodeId, async (newId) => {
 }
 
 .panel-header {
-  padding: 12px 16px 10px;
+  position: relative;
+  padding: 12px 40px 10px 16px;
   border-bottom: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;

@@ -5,6 +5,7 @@ import { useTopologyStore } from '@/stores/topology'
 import { usePanelStream } from '@/composables/usePanelStream'
 import { renderText } from '@/utils/renderText'
 import SpecialistBadges from './SpecialistBadges.vue'
+import PinButton from './PinButton.vue'
 
 export type CrumbLevel = 'plant' | 'region' | 'enterprise'
 
@@ -72,6 +73,7 @@ const statusText = computed(() => statusLine(`${titleText.value} · complete`))
 const summaryClass = computed(() => `summary-${statusKey.value}`)
 
 function positionPanel() {
+  if (ui.panelPinned) return
   const canvas = document.getElementById('topo-canvas')
   if (!canvas) return
   const panelW = 380
@@ -81,6 +83,13 @@ function positionPanel() {
   // maxHeight is canvas-relative: panel must not extend past canvas bottom
   panelMaxHeight.value = canvas.offsetHeight - panelTop.value - 20
 }
+
+// Unpinned while open: float it over the canvas again.
+watch(() => ui.panelPinned, async (pinned) => {
+  if (pinned || !visible.value) return
+  await nextTick()
+  positionPanel()
+})
 
 watch(() => ui.activePanel, async (panel, prev) => {
   if (panel !== 'plant') return
@@ -92,14 +101,16 @@ watch(() => ui.activePanel, async (panel, prev) => {
 </script>
 
 <template>
+  <Teleport defer to="#panel-drawer" :disabled="!ui.panelPinned">
   <div
     id="plant-panel"
     class="plant-panel"
-    :class="{ visible }"
-    :style="{ top: `${panelTop}px`, left: `${panelLeft}px`, maxHeight: `${panelMaxHeight}px` }"
+    :class="{ visible, docked: ui.panelPinned }"
+    :style="ui.panelPinned ? undefined : { top: `${panelTop}px`, left: `${panelLeft}px`, maxHeight: `${panelMaxHeight}px` }"
     @click.stop
   >
     <div class="plant-panel-header">
+      <PinButton />
       <span class="plant-panel-badge">{{ badgeText }}</span>
       <span class="plant-panel-title">{{ titleText }}</span>
       <div class="plant-panel-status" :class="{ streaming: isStreaming, done: streamDone }">
@@ -169,6 +180,7 @@ watch(() => ui.activePanel, async (panel, prev) => {
       >Ask</button>
     </div>
   </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -194,13 +206,27 @@ watch(() => ui.activePanel, async (panel, prev) => {
   overflow-y: auto;
 }
 
+/* Pinned into the drawer (gh-101): fills it, no floating chrome. */
+.plant-panel.docked {
+  position: static;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.plant-panel.docked:not(.visible) { display: none; }
+
 .plant-panel.visible {
   opacity: 1;
   pointer-events: all;
 }
 
 .plant-panel-header {
-  padding: 14px 18px 12px;
+  position: relative;
+  padding: 14px 40px 12px 18px;
   border-bottom: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;

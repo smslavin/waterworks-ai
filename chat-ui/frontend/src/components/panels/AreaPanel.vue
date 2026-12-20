@@ -4,6 +4,7 @@ import { useUIStore } from '@/stores/ui'
 import { usePanelStream } from '@/composables/usePanelStream'
 import { renderText } from '@/utils/renderText'
 import SpecialistBadges from './SpecialistBadges.vue'
+import PinButton from './PinButton.vue'
 
 const ui = useUIStore()
 
@@ -26,6 +27,7 @@ const summary = computed(() => (streamDone.value ? verdict.value : null))
 const summaryClass = computed(() => `summary-${statusKey.value}`)
 
 function positionPanel(area: string) {
+  if (ui.panelPinned) return
   const canvas = document.getElementById('topo-canvas')
   const labelEl = document.querySelector<HTMLElement>(`.topo-column[data-area="${area}"] .topo-column-label`)
   if (!canvas || !labelEl) return
@@ -42,6 +44,13 @@ function positionPanel(area: string) {
   panelMaxHeight.value = cr.height - panelTop.value - 20
 }
 
+// Unpinned while open: float it under its column label again.
+watch(() => ui.panelPinned, async (pinned) => {
+  if (pinned || !ui.activeArea) return
+  await nextTick()
+  positionPanel(ui.activeArea)
+})
+
 watch(() => ui.activeArea, async (area, oldArea) => {
   if (!area) return
   if (oldArea !== area) reset()
@@ -53,14 +62,16 @@ watch(() => ui.activeArea, async (area, oldArea) => {
 </script>
 
 <template>
+  <Teleport defer to="#panel-drawer" :disabled="!ui.panelPinned">
   <div
     id="area-panel"
     class="area-panel"
-    :class="{ visible }"
-    :style="{ top: `${panelTop}px`, left: `${panelLeft}px`, maxHeight: `${panelMaxHeight}px` }"
+    :class="{ visible, docked: ui.panelPinned }"
+    :style="ui.panelPinned ? undefined : { top: `${panelTop}px`, left: `${panelLeft}px`, maxHeight: `${panelMaxHeight}px` }"
     @click.stop
   >
     <div class="area-panel-header">
+      <PinButton />
       <span class="area-panel-badge">Process Area</span>
       <span class="area-panel-title">{{ ui.activeArea }}</span>
       <div class="area-panel-status" :class="{ streaming: isStreaming, done: streamDone }">
@@ -123,6 +134,7 @@ watch(() => ui.activeArea, async (area, oldArea) => {
       >Ask</button>
     </div>
   </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -149,13 +161,27 @@ watch(() => ui.activeArea, async (area, oldArea) => {
   overflow-y: auto;
 }
 
+/* Pinned into the drawer (gh-101): fills it, no floating chrome. */
+.area-panel.docked {
+  position: static;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.area-panel.docked:not(.visible) { display: none; }
+
 .area-panel.visible {
   opacity: 1;
   pointer-events: all;
 }
 
 .area-panel-header {
-  padding: 12px 14px 10px;
+  position: relative;
+  padding: 12px 40px 10px 14px;
   border-bottom: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
