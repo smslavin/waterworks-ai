@@ -1,6 +1,6 @@
 # Plan: Keep the test suite out of the real audit logs
 
-Issue: #106 · Status: accepted · Accepted: 2026-12-20
+Issue: #106 · Status: done · Accepted: 2026-12-20
 
 ## Intent
 A `pytest tests/` run appends records to two real audit logs: one `audit_log_opened` record to `chat-ui/audit.jsonl` and one to `enterprise/orchestrator/audit.jsonl`. After the fix, a full `scripts/verify.sh --all` writes nothing to either. The tests that exercise the audit log keep their own temporary paths.
@@ -47,3 +47,7 @@ I snapshotted every file in the repo (size and mtime) before and after `import b
 - `scripts/verify.sh --all` ends with `VERIFY OK`.
 
 ## Changes during build
+- `test_suite_audit_log_is_outside_the_repo` fails when run alone, but it passes in the full suite before the fix. By the time it runs, `test_audit.py` has reloaded `audit` with a temporary path, after the real-log write already happened. `test_subprocesses_get_scratch_audit_paths` fails either way, so together they cover the bug. Neither changed after the failing-test commit.
+- The stub `audit` comes from a meta-path finder, not a `sys.modules` entry or a path entry. A `sys.modules` entry would be created too early to see the environment at import time, and `enterprise_loop` puts chat-ui first on `sys.path`, which would beat a stub file.
+- The snapshot check, with the stack running: after `scripts/verify.sh --all` (479 pytest, 242 vitest, `VERIFY OK`), `enterprise/orchestrator/audit.jsonl` stayed at 13,684 bytes, and `chat-ui/audit.jsonl` gained no records.
+- Tests weren't locked, as agreed.
