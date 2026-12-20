@@ -130,7 +130,34 @@ describe('panel conversation transcript (gh-107)', () => {
     expect(panelText()).not.toContain('anything else?')
   })
 
-  it('starts the next conversation with its earlier turns collapsed', async () => {
+  // gh-112: earlier turns stay fully shown, as they were when answered.
+  it('shows an earlier turn\'s full analysis by default', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(sseResponse('Flow is dropping on UV_01.', 'Anomaly Detected'))
+      .mockResolvedValueOnce(sseResponse('Flow has stabilized.')))
+    await openNode('UV_01')
+    await askFollowUp('is flow still dropping?')
+
+    const body = document.querySelector('#node-panel .history-turn .history-body')
+    expect(body).not.toBeNull()
+    expect(body?.classList.contains('preview')).toBe(false)
+  })
+
+  it('collapses an earlier turn to its card on request', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(sseResponse('Flow is dropping on UV_01.', 'Anomaly Detected'))
+      .mockResolvedValueOnce(sseResponse('Flow has stabilized.')))
+    await openNode('UV_01')
+    await askFollowUp('is flow still dropping?')
+
+    const toggle = document.querySelector<HTMLButtonElement>('#node-panel .history-expand')!
+    expect(toggle.textContent).toContain('Collapse')
+    await fireEvent.click(toggle)
+    expect(document.querySelector('#node-panel .history-turn .history-body')).toBeNull()
+    expect(document.querySelector('#node-panel .history-card')).not.toBeNull()
+  })
+
+  it('starts the next conversation with its earlier turns shown again', async () => {
     vi.stubGlobal('fetch', vi.fn()
       .mockResolvedValueOnce(sseResponse('UV_01 answer.', 'Anomaly Detected'))
       .mockResolvedValueOnce(sseResponse('UV_01 follow-up.'))
@@ -139,13 +166,28 @@ describe('panel conversation transcript (gh-107)', () => {
     const ui = await openNode('UV_01')
     await askFollowUp('more?')
     await fireEvent.click(document.querySelector('#node-panel .history-expand')!)
-    expect(document.querySelector('#node-panel .history-body')).not.toBeNull()
+    expect(document.querySelector('#node-panel .history-turn .history-body')).toBeNull()
 
     ui.setActiveNode('RawWater_01')
     await flushPromises()
     await askFollowUp('and here?')
 
-    // The earlier turn carries a verdict, so collapsed means no analysis body.
-    expect(document.querySelector('#node-panel .history-body')).toBeNull()
+    // Collapsing is per conversation: the new conversation's turn is shown.
+    expect(document.querySelector('#node-panel .history-turn .history-body')).not.toBeNull()
+  })
+
+  it('never scrolls the page or canvas to reach a follow-up', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(sseResponse('Flow is dropping on UV_01.', 'Anomaly Detected'))
+      .mockResolvedValueOnce(sseResponse('Flow has stabilized.')))
+    await openNode('UV_01')
+    await askFollowUp('is flow still dropping?')
+
+    // scrollIntoView also scrolls ancestors (the topology canvas, the page).
+    // Only the panel's own scroll area may move.
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    delete (Element.prototype as Partial<Element>).scrollIntoView
   })
 })

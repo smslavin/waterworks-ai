@@ -97,6 +97,42 @@ def test_only_one_verdict_and_every_event_passes_through():
     assert sum(e["type"] == "verdict" for e in out) == 1
 
 
+# gh-112: fieldworks-core's parse(final=False) can call a FINDINGS block
+# complete when a chunk ends right after "Confidence:", before the
+# observations stream (fieldworks-core#52). The early verdict went out with no
+# points and was never corrected, so the panel's card showed a bare status.
+
+
+def test_findings_cut_at_a_chunk_boundary_is_resent_complete():
+    out = _events(
+        {
+            "type": "text",
+            "text": "Checked.\n\nFINDINGS:\nStatus: Anomaly Detected\nConfidence: 0.7\n",
+        },
+        {
+            "type": "text",
+            "text": "Key observations:\n- Flow down 40 L/min\n- Power tracking flow",
+        },
+        {"type": "done"},
+    )
+    verdicts = [e for e in out if e["type"] == "verdict"]
+    assert verdicts[-1]["points"] == ["Flow down 40 L/min", "Power tracking flow"]
+    # The complete verdict reaches the panel before "done" closes the stream.
+    assert [e["type"] for e in out][-2:] == ["verdict", "done"]
+
+
+def test_a_later_different_block_does_not_replace_the_first():
+    first = "SUMMARY:\nStatus: Normal\nOverview: All units nominal.\n\n"
+    later = "SUMMARY:\nStatus: Fault Detected\nOverview: Pump tripped.\n\nMore."
+    out = _events(
+        {"type": "text", "text": first},
+        {"type": "text", "text": later},
+        {"type": "done"},
+    )
+    verdicts = [e for e in out if e["type"] == "verdict"]
+    assert [v["status"] for v in verdicts] == ["Normal"]
+
+
 def test_no_block_no_verdict():
     out = _events({"type": "text", "text": "Hello!"}, {"type": "done"})
     assert [e["type"] for e in out] == ["text", "done"]
