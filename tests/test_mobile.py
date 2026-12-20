@@ -386,3 +386,16 @@ def test_events_accept_bearer_or_query_token_when_exposed(exposed, request_):
 def test_events_open_without_token_on_loopback(monkeypatch):
     monkeypatch.setattr(auth, "EXPOSED", False)
     assert _open_events(_StreamRequest()).status_code == 200
+
+
+def test_desktop_and_mobile_share_the_token_key():
+    """Desktop and mobile share an origin and keep the API token under one
+    localStorage key, so a token stored by either page works for both
+    (gh-109). They are separate code (mobile has no build step): this
+    catches the key drifting apart."""
+    root = Path(__file__).parent.parent
+    key = re.compile(r"""TOKEN_KEY\s*=\s*['"]([^'"]+)['"]""")
+    mobile = key.findall((root / "chat-ui/mobile/app.js").read_text())
+    desktop = key.findall((root / "chat-ui/frontend/src/lib/api.ts").read_text())
+    assert mobile == ["waterworks.apiToken"]
+    assert desktop == mobile

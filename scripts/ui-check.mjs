@@ -15,6 +15,13 @@
 // Needs the stack running (./start.sh). Reads WATERWORKS_API_TOKEN from .env,
 // never prints it. Output: logs/ui-check/<timestamp>/turnN.png (whole panel)
 // and turnN-top.png (scrolled to the top).
+//
+// Token checks (gh-109), for a stack with the token gate on:
+//   --bare       load /?token=… once, then reload the bare URL and take the
+//                turns there. Fails if the token stays in the address bar or
+//                any /api/ call returns 401.
+//   --bad-token  store a wrong token, load the bare URL, and screenshot the
+//                token prompt (token-prompt.png). No turns.
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -33,6 +40,8 @@ const { values: opt } = parseArgs({
     live: { type: 'boolean', default: false },
     ask: { type: 'string', multiple: true, default: [] },
     pinned: { type: 'boolean', default: false },
+    bare: { type: 'boolean', default: false },
+    'bad-token': { type: 'boolean', default: false },
     out: { type: 'string' },
   },
 })
@@ -90,7 +99,40 @@ if (!opt.live) {
     route.fulfill({ status: 200, contentType: 'text/event-stream', body: fixtures[served++] }))
 }
 
+// Gated routes the page calls on every load: a 200 from each after the bare
+// reload shows the stored token was sent, not merely that nothing was asked.
+const GATED_ON_LOAD = ['/api/insight/node-states', '/api/alerts/recent']
+const refused = []
+const answered = new Set()
+page.on('response', (r) => {
+  if (!r.url().includes('/api/')) return
+  const p = new URL(r.url()).pathname
+  if (r.status() === 401) refused.push(p)
+  else if (r.ok()) answered.add(p)
+})
+const tokenInUrl = () => new URL(page.url()).searchParams.has('token')
+
+if (opt['bad-token']) {
+  // Stored before the page's own scripts run; the bare URL embeds no token.
+  await page.addInitScript(() => localStorage.setItem('waterworks.apiToken', 'not-the-token'))
+  await page.goto(`${opt.url}/`)
+  await page.locator('.token-prompt').waitFor()
+  await page.screenshot({ path: path.join(out, 'token-prompt.png'), clip: { x: 0, y: 0, width: 1600, height: 160 } })
+  log(`prompt: "${await page.locator('.token-message').innerText()}"; 401s: ${refused.length}`)
+  await browser.close()
+  log(`screenshot in ${path.relative(repo, out)}`)
+  process.exit(0)
+}
+
 await page.goto(`${opt.url}/?token=${encodeURIComponent(token)}`)
+if (opt.bare) {
+  if (tokenInUrl()) throw new Error('token still in the address bar after the ?token= load')
+  await page.waitForTimeout(1000)
+  refused.length = 0
+  answered.clear()
+  await page.goto(`${opt.url}/`)
+  log('reloaded the bare URL')
+}
 log(`loaded ${opt.url} (${opt.live ? 'live' : `fixtures: ${opt.fixtures}`}${opt.pinned ? ', pinned' : ''})`)
 
 for (let n = 1; n <= turns; n++) {
@@ -110,5 +152,13 @@ for (let n = 1; n <= turns; n++) {
   log(`turn ${n} done`)
 }
 
+const leaked = opt.bare && tokenInUrl()
 await browser.close()
 log(`screenshots in ${path.relative(repo, out)}`)
+if (opt.bare) {
+  if (leaked) throw new Error('token in the address bar')
+  if (refused.length) throw new Error(`401 after the bare reload: ${[...new Set(refused)].join(', ')}`)
+  const unanswered = GATED_ON_LOAD.filter((p) => !answered.has(p))
+  if (unanswered.length) throw new Error(`no 200 after the bare reload from ${unanswered.join(', ')}`)
+  log(`bare reload: no token in the address bar, no 401s, 200 from ${GATED_ON_LOAD.join(' and ')}`)
+}
