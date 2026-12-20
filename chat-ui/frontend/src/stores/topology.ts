@@ -232,20 +232,49 @@ export const useTopologyStore = defineStore('topology', () => {
   async function saveInsight(id: string, categoryId: string, note?: string) {
     const node = nodes.value.find(n => n.id === id)
     if (!node) return
-    // optimistic update
+    // Optimistic: the badge updates at once, and is rolled back below if the
+    // backend didn't store the insight (fetch doesn't throw on a 502).
+    const previousNote = node.note
     node.hasMemory = true
     node.saveCount++
     if (note) node.note = note
+    let saved = false
     try {
-      await authFetch('/api/insight', {
+      const res = await authFetch('/api/insight', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ nodeId: id, categoryId, note }),
       })
+      saved = res.ok
     } catch {
-      // fire-and-forget; optimistic state already applied
+      // network error: not saved
+    }
+    if (!saved) {
+      node.saveCount = Math.max(0, node.saveCount - 1)
+      node.hasMemory = node.saveCount > 0
+      node.note = previousNote
     }
   }
 
-  return { nodes, edges, nodesByArea, areas, insightCategories, nodeById, setAlarmState, applySpecialistFindings, loadTopology, loadInsightCategories, saveInsight }
+  /** Seeds the memory badges from the insights stored backend-side, so they
+   * survive a reload (gh-100). Call after loadTopology(), which resets every
+   * node's saveCount to 0. Any failure keeps the badges already showing. */
+  async function loadNodeStates() {
+    try {
+      const res = await authFetch('/api/insight/node-states')
+      if (!res.ok) return
+      const counts = (await res.json()) as Record<string, number>
+      for (const node of nodes.value) {
+        const count = counts[node.id]
+        if (typeof count === 'number' && count > 0) {
+          node.saveCount = count
+          node.hasMemory = true
+        }
+      }
+    } catch {
+      // backend offline or older backend without this route: non-fatal
+    }
+  }
+
+  return { nodes, edges, nodesByArea, areas, insightCategories, nodeById, setAlarmState, applySpecialistFindings, loadTopology, loadNodeStates, loadInsightCategories, saveInsight }
 })

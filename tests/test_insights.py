@@ -149,3 +149,29 @@ def test_unknown_node_has_no_specialist(env):
     status, _ = _post("fault_pattern", node="Nowhere_99")
     assert status == 200
     assert env["calls"][0][1]["specialist"] == "operator"
+
+
+# gh-100: memory badges reset to zero on a hard refresh, because the counts
+# lived only in the frontend store. A reload must read them back.
+
+
+def _node_states():
+    from starlette.testclient import TestClient
+
+    resp = TestClient(backend.app).get("/api/insight/node-states")
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def test_saved_insights_are_counted_per_node_after_reload(env):
+    _post("fault_pattern", node="RawWater_01")
+    _post("operator_note", node="RawWater_01")
+    _post("maintenance_flag", node="UV_01")  # queued for review still counts
+    assert _node_states() == {"RawWater_01": 2, "UV_01": 1}
+
+
+def test_failed_save_is_not_counted(env):
+    env["reply"]["text"] = "Error calling memory__record_observation: refused"
+    status, _ = _post("fault_pattern", node="RawWater_01")
+    assert status == 502
+    assert _node_states() == {}
