@@ -126,6 +126,7 @@ watch(verdict, () => { showAllPoints.value = false })
             <span class="verdict-status">{{ verdict.status }}</span>
             <span v-if="verdict.confidence !== null" class="verdict-conf">{{ Math.round(verdict.confidence * 100) }}%</span>
           </div>
+          <p v-if="verdict.status_note" class="status-note">{{ verdict.status_note }}</p>
           <p v-if="verdict.overview" class="verdict-overview">{{ verdict.overview }}</p>
           <ul class="verdict-obs">
             <li v-for="point in visiblePoints(verdict.points, showAllPoints)" :key="point" v-html="renderInline(point)" />
@@ -625,5 +626,12 @@ watch(verdict, () => { showAllPoints.value = false })
   font-size: 11px;
   color: var(--color-text2);
   cursor: pointer;
+}
+/* gh-117: a qualifier the model wrote after the status (fieldworks-core 1.8.0). */
+.status-note {
+  margin: -4px 0 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--color-text2);
 }
 </style>

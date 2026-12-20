@@ -19,6 +19,7 @@ from fieldworks.agents.verdict import (  # noqa: F401 — re-exported
     FINDINGS_INSTRUCTION,
     STATUSES,
     SUMMARY_BLOCK,
+    SUMMARY_INSTRUCTION,
     parse,
 )
 

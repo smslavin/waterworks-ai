@@ -69,6 +69,7 @@ watch(() => props.currentQuestion, async (q) => {
             {{ Math.round(turn.verdict.confidence * 100) }}%
           </span>
         </div>
+        <p v-if="turn.verdict.status_note" class="status-note">{{ turn.verdict.status_note }}</p>
         <p v-if="turn.verdict.overview" class="history-overview">{{ turn.verdict.overview }}</p>
         <ul v-if="turn.verdict.points.length" class="history-points">
           <li
@@ -228,5 +229,12 @@ watch(() => props.currentQuestion, async (q) => {
   font-size: 11px;
   color: var(--color-text2);
   cursor: pointer;
+}
+/* gh-117: a qualifier the model wrote after the status (fieldworks-core 1.8.0). */
+.status-note {
+  margin: -4px 0 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--color-text2);
 }
 </style>

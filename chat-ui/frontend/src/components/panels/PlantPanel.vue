@@ -150,6 +150,7 @@ watch(() => ui.activePanel, async (panel, prev) => {
           <div class="summary-header">
             <span class="summary-status">{{ summary.status }}</span>
           </div>
+          <p v-if="summary.status_note" class="status-note">{{ summary.status_note }}</p>
           <p v-if="summary.overview" class="summary-overview">{{ summary.overview }}</p>
           <ul v-if="summary.points.length" class="summary-points">
             <li v-for="point in visiblePoints(summary.points, showAllPoints)" :key="point" v-html="renderInline(point)" />
@@ -457,5 +458,12 @@ watch(() => ui.activePanel, async (panel, prev) => {
   font-size: 11px;
   color: var(--color-text2);
   cursor: pointer;
+}
+/* gh-117: a qualifier the model wrote after the status (fieldworks-core 1.8.0). */
+.status-note {
+  margin: -4px 0 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--color-text2);
 }
 </style>

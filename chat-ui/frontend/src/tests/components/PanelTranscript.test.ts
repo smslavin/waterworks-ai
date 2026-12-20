@@ -50,6 +50,28 @@ function sseWithPoints(text: string, points: string[]) {
   }
 }
 
+/** A response whose verdict carries a status note (fieldworks-core 1.8.0). */
+function sseWithNote(text: string, note: string | null) {
+  const status = note ? `Normal (${note})` : 'Normal'
+  const block = `FINDINGS:\nStatus: ${status}\nConfidence: 0.8\nKey observations:\n- Flow in band`
+  const events = [
+    { type: 'text', text: `${text}\n\n${block}` },
+    {
+      type: 'verdict', kind: 'findings', status: 'Normal', status_note: note,
+      confidence: 0.8, overview: null, points: ['Flow in band'], block,
+    },
+    { type: 'done' },
+  ]
+  const body = events.map(e => `data: ${JSON.stringify(e)}\n\n`).join('')
+  return {
+    ok: true,
+    status: 200,
+    body: new ReadableStream({
+      start(c) { c.enqueue(new TextEncoder().encode(body)); c.close() },
+    }),
+  }
+}
+
 const Layout = defineComponent({
   setup() {
     return () => h('div', [h('div', { id: 'topo-canvas' }, [h(NodePanel)]), h('aside', { id: 'panel-drawer' })])
@@ -250,5 +272,32 @@ describe('panel conversation transcript (gh-107)', () => {
     const card = document.querySelector('#node-panel .history-card')!
     expect(card.querySelectorAll('li').length).toBe(4)
     expect(card.textContent).not.toContain('**')
+  })
+
+  // gh-117: fieldworks-core 1.8.0 moves a qualifier out of the status into
+  // status_note; the card used to show it inside the status, so it still must.
+  it('shows the status note under the status', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(sseWithNote('Checked.', 'recovered from an earlier fault episode')))
+    await openNode('UV_01')
+    const card = document.querySelector('#node-panel .verdict-card')!
+    expect(card.querySelector('.verdict-status')?.textContent).toBe('Normal')
+    expect(card.querySelector('.status-note')?.textContent).toBe('recovered from an earlier fault episode')
+  })
+
+  it('adds no note line when there is none', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(sseWithNote('Checked.', null)))
+    await openNode('UV_01')
+    expect(document.querySelector('#node-panel .verdict-card .status-note')).toBeNull()
+  })
+
+  it('keeps the status note on an earlier turn', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(sseWithNote('Checked.', 'recovered from an earlier fault episode'))
+      .mockResolvedValueOnce(sseResponse('Follow-up answer.')))
+    await openNode('UV_01')
+    await askFollowUp('and now?')
+    const card = document.querySelector('#node-panel .history-card')!
+    expect(card.querySelector('.status-note')?.textContent).toBe('recovered from an earlier fault episode')
   })
 })

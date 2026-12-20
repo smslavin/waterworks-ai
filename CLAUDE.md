@@ -145,4 +145,6 @@ npm run type-check   # vue-tsc
 
 `memory-mcp/server.py` (and anything importing it) defaults `LADYBUG_DB_PATH`, `DUCKDB_PATH`, `KNOWLEDGE_DUCKDB_PATH`, `SPECIALIST_MEMORY_DIR` and `KNOWLEDGE_DOCS_DIR` to the real `data/`, and writes there as soon as it loads or its lifespan runs. No dry-run mode: point all five at a scratch dir first.
 
+The same holds for `chat-ui/audit.py`: importing it, directly or through `backend`, `claude_loop` or any loop, appends `audit_log_opened` to the real `chat-ui/audit.jsonl`, in plaintext if `.env` isn't loaded, which breaks the hash chain. Set `AUDIT_LOG_PATH` to a scratch file for any one-off script that imports chat-ui modules (tests get this from `tests/conftest.py`, gh-106).
+
 Never `rm` under `data/` unless you created those paths. The static graph and DuckDB cache rebuild, but LadybugDB's dynamic layer (`Incident`/`Observation`/`OperatorDecision` from real sessions) has no other source.

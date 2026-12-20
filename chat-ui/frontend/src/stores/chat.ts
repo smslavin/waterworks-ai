@@ -12,6 +12,10 @@ export interface SpecialistInfo {
 export interface Verdict {
   kind: 'summary' | 'findings'
   status: string
+  /** A qualifier written after the status (fieldworks-core 1.8.0), or null.
+   *  Absent from a plant still on an older core, whose verdicts the
+   *  enterprise region proxy forwards as they are. */
+  status_note?: string | null
   confidence: number | null
   overview: string | null
   points: string[]
