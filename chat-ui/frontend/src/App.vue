@@ -54,6 +54,8 @@ onMounted(async () => {
   // fault-status's per-node setAlarmState() calls land on this plant's real
   // node list rather than racing ahead of it.
   await topo.loadTopology()
+  // After loadTopology(), which resets every badge to 0 (gh-100).
+  topo.loadNodeStates()
 
   if (_carryParams.get('reactive') === '1') {
     try {

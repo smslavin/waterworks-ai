@@ -906,6 +906,20 @@ async def insight_save_endpoint(request: Request):
 
 
 @auth.require
+async def insight_node_states_endpoint(request: Request):
+    """Stored insights per node, so the topology badges survive a reload (gh-100)."""
+    try:
+        counts = insights.node_counts(_METRICS_DB)
+    except insights.ReadFailed as exc:
+        logger.error("insight counts not read: %s", exc)
+        return JSONResponse(
+            {"error": "insight counts unavailable", "detail": str(exc)[:500]},
+            status_code=502,
+        )
+    return JSONResponse(counts)
+
+
+@auth.require
 async def reviews_endpoint(request: Request):
     """Unresolved insight reviews, read-only, for the mobile page (gh-6)."""
     try:
@@ -1058,6 +1072,7 @@ routes = [
     Route("/api/metrics", metrics_api_endpoint),
     Route("/api/topology/commit", topology_commit_endpoint, methods=["POST"]),
     Route("/api/insight/categories", insight_categories_endpoint),
+    Route("/api/insight/node-states", insight_node_states_endpoint),
     Route("/api/insight", insight_save_endpoint, methods=["POST"]),
     Route("/api/reviews", reviews_endpoint),
     Route("/api/alerts/recent", recent_alerts_endpoint),

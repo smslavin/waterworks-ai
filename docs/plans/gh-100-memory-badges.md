@@ -82,3 +82,6 @@ the backend refused with 502 still shows as saved until the next reload.
 - Manual: save an insight on a node, hard-refresh, and the badge still shows the count.
 
 ## Changes during build
+- `chat-ui/static/` rebuilt (`npm run build`) and committed with the source, as earlier frontend changes in this repo do. The plan's file list left it out.
+- Manual check run against the API, not a browser: chat-ui alone on :8099 with `METRICS_DB_PATH`/`AUDIT_LOG_PATH` in a scratch dir. Two saves → `{"UV_01": 2}`; a third save refused with 502 (aggregator down) wasn't counted. The badge-after-refresh check in a browser is still to do before merge.
+- Known nit, left as is: a save during the first second of a page load can be overwritten by the hydrating count, off by one until the next load. Never double-counts.
