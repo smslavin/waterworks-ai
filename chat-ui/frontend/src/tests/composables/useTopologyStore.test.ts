@@ -240,3 +240,40 @@ describe('useTopologyStore', () => {
     })
   })
 })
+
+// gh-100: badges reset to zero on a hard refresh. loadNodeStates() reads the
+// persisted per-node counts back; a save the backend refused is rolled back.
+describe('memory badges survive a reload (gh-100)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('loadNodeStates seeds saveCount and hasMemory from the backend', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ UV_01: 3 }),
+    }))
+    const topo = useTopologyStore()
+    await topo.loadNodeStates()
+    expect(topo.nodeById('UV_01')).toMatchObject({ hasMemory: true, saveCount: 3 })
+    expect(topo.nodeById('RawWater_01')).toMatchObject({ hasMemory: false, saveCount: 0 })
+  })
+
+  it('loadNodeStates keeps current badges when the request fails', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
+    const topo = useTopologyStore()
+    await expect(topo.loadNodeStates()).resolves.toBeUndefined()
+    expect(topo.nodeById('UV_01')?.saveCount).toBe(0)
+  })
+
+  it('rolls the badge back when the backend refuses the save', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 502 }))
+    const topo = useTopologyStore()
+    await topo.saveInsight('UV_01', 'fault_pattern')
+    expect(topo.nodeById('UV_01')).toMatchObject({ hasMemory: false, saveCount: 0 })
+  })
+})
