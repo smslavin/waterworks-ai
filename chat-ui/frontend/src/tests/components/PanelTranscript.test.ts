@@ -177,7 +177,7 @@ describe('panel conversation transcript (gh-107)', () => {
   })
 
   it('never scrolls the page or canvas to reach a follow-up', async () => {
-    const scrollIntoView = vi.fn()
+    const scrollIntoView = vi.fn<Element["scrollIntoView"]>()
     Element.prototype.scrollIntoView = scrollIntoView
     vi.stubGlobal('fetch', vi.fn()
       .mockResolvedValueOnce(sseResponse('Flow is dropping on UV_01.', 'Anomaly Detected'))

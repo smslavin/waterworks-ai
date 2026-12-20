@@ -88,3 +88,7 @@ block, earlier turns stay fully shown, and the previous turn stays in view.
   card sits above the new question with the canvas unmoved. Check floating and pinned.
 
 ## Changes during build
+- Scroll target changed: the plan put the previous card at the top of the view. With earlier turns now fully shown, a long previous analysis would push the new question and its answer out of view. Instead the question lands 40% down the panel's own scroll area (`QUESTION_AT`), with the end of the previous turn above it and room below for the answer. Still only `.panel-scroll` moves; the jsdom test checks nothing else scrolls, and the landing spot is a browser check.
+- A collapsed turn without a verdict card shows a three-line preview of its text rather than nothing, so it never disappears entirely.
+- `vi.fn()` in the new scroll test got a type parameter (`vi.fn<Element["scrollIntoView"]>()`) after unlocking, to satisfy oxlint. No change to what it asserts.
+- `chat-ui/static/` rebuilt. Manual browser check not done in this session.

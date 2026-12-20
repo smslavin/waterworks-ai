@@ -11,27 +11,36 @@ const props = defineProps<{
   currentQuestion: string | null
 }>()
 
-const expanded = ref<Set<number>>(new Set())
+// Earlier turns stay fully shown, as they were when answered; the operator
+// can collapse one to its card (gh-112).
+const collapsed = ref<Set<number>>(new Set())
 
 function toggle(i: number) {
-  const next = new Set(expanded.value)
+  const next = new Set(collapsed.value)
   if (next.has(i)) next.delete(i)
   else next.add(i)
-  expanded.value = next
+  collapsed.value = next
 }
 
-// A new conversation starts with every turn collapsed: expanded is keyed by
-// position, so it must not carry over to the next conversation's turns.
+// Keyed by position, so it must not carry over to the next conversation.
 watch(() => props.turns.length, (n, prev) => {
-  if (n < prev) expanded.value = new Set()
+  if (n < prev) collapsed.value = new Set()
 })
 
-// When a follow-up goes out, bring it to the top of the panel's scroll area.
+// When a follow-up goes out, move only the panel's own scroll area, never
+// scrollIntoView: that also scrolls ancestors (the topology canvas, the
+// page). The question lands 40% down, with the previous turn's end above it
+// and room below for the answer as it streams.
+const QUESTION_AT = 0.4
 const currentEl = ref<HTMLElement | null>(null)
 watch(() => props.currentQuestion, async (q) => {
   if (!q) return
   await nextTick()
-  currentEl.value?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+  const el = currentEl.value
+  const scroller = el?.closest<HTMLElement>('.panel-scroll')
+  if (!el || !scroller) return
+  const offset = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+  scroller.scrollTop = Math.max(0, scroller.scrollTop + offset - scroller.clientHeight * QUESTION_AT)
 })
 </script>
 
@@ -56,13 +65,13 @@ watch(() => props.currentQuestion, async (q) => {
       </div>
 
       <div
-        v-if="!turn.verdict || expanded.has(i)"
+        v-if="!turn.verdict || !collapsed.has(i)"
         class="history-body"
-        :class="{ preview: !expanded.has(i) }"
+        :class="{ preview: collapsed.has(i) }"
         v-html="renderText(analysisOf(turn.content, turn.verdict))"
       />
       <button class="history-expand" @click.stop="toggle(i)">
-        {{ expanded.has(i) ? 'Hide analysis ↑' : 'Full analysis ↓' }}
+        {{ collapsed.has(i) ? 'Show analysis ↓' : 'Collapse ↑' }}
       </button>
     </div>
   </div>

@@ -27,6 +27,14 @@ def _event(verdict: dict) -> str:
     return json.dumps({"type": "verdict", **verdict})
 
 
+def _supersedes(final: dict, sent: dict | None) -> bool:
+    """Whether the final parse should go out: nothing was sent yet, or it is
+    the block already sent, now complete."""
+    if sent is None:
+        return True
+    return final != sent and final["block"].startswith(sent["block"])
+
+
 async def annotate(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
     """Pass a chat event stream through, adding one verdict event.
 
@@ -35,10 +43,16 @@ async def annotate(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
     panel holds. The verdict goes out as soon as a block is complete, which
     lets a leading SUMMARY show while the detailed breakdown still streams,
     and at the latest just before "done".
+
+    A verdict sent mid-stream can be cut short: fieldworks-core's parser may
+    call a FINDINGS block complete before its observations arrive
+    (fieldworks-core#52). So at "done" the final parse is sent again when it
+    is a fuller version of the same block (gh-112). A different, later block
+    never replaces the first. Readers keep the latest verdict event.
     """
     text = ""
     after_tool_call = False
-    sent = False
+    sent: dict | None = None
     async for chunk in chunks:
         try:
             event = json.loads(chunk)
@@ -46,10 +60,10 @@ async def annotate(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
             yield chunk
             continue
         kind = event.get("type") if isinstance(event, dict) else None
-        if kind == "done" and not sent:
+        if kind == "done":
             verdict = parse(text, final=True)
-            if verdict is not None:
-                sent = True
+            if verdict is not None and _supersedes(verdict, sent):
+                sent = verdict
                 yield _event(verdict)
         yield chunk
         if kind == "tool_call":
@@ -57,8 +71,8 @@ async def annotate(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
         elif kind == "text":
             text += ("\n\n" if after_tool_call else "") + event.get("text", "")
             after_tool_call = False
-            if not sent:
+            if sent is None:
                 verdict = parse(text, final=False)
                 if verdict is not None:
-                    sent = True
+                    sent = verdict
                     yield _event(verdict)
