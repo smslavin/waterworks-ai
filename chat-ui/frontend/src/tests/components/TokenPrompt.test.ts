@@ -1,7 +1,7 @@
 // gh-109: a missing or refused API token shows a form to enter one, rather
 // than leaving every gated call quietly failing.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/vue'
+import { cleanup, fireEvent, render, screen } from '@testing-library/vue'
 
 const TOKEN_KEY = 'waterworks.apiToken'
 
@@ -42,6 +42,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  cleanup()
   vi.unstubAllGlobals()
   document.head.innerHTML = ''
 })

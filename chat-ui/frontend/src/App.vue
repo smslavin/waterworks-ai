@@ -6,6 +6,7 @@ import { useAlarmStore } from '@/stores/alarm'
 import { usePanelDismiss } from '@/composables/usePanelDismiss'
 import AppHeader from '@/components/header/AppHeader.vue'
 import AlarmStrip from '@/components/alarm/AlarmStrip.vue'
+import TokenPrompt from '@/components/TokenPrompt.vue'
 import IconStrip from '@/components/strip/IconStrip.vue'
 import StripFlyout from '@/components/strip/StripFlyout.vue'
 import TopoColumns from '@/components/topo/TopoColumns.vue'
@@ -99,6 +100,7 @@ onMounted(async () => {
 
 <template>
   <div id="app">
+    <TokenPrompt />
     <AppHeader />
     <AlarmStrip />
     <div class="app-main">

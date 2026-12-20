@@ -1,6 +1,6 @@
 # Plan: Desktop page keeps the API token across reloads
 
-Issue: #109 · Status: accepted · Accepted: 2026-12-20
+Issue: #109 · Status: done · Accepted: 2026-12-20
 
 ## Intent
 With the token gate on, the desktop page works only when opened as `/?token=…`. A reload of the bare URL gets an empty `<meta name="api-token">`, and every gated call fails with 401. After one `?token=` load, the page should keep working across bare reloads, the token should leave the address bar, and a refused token should show a way to enter a new one.
@@ -70,3 +70,11 @@ With the token gate on, the desktop page works only when opened as `/?token=…`
 - `scripts/verify.sh --all` ends with `VERIFY OK`.
 
 ## Changes during build
+- The flag is `tokenProblem` (`'missing' | 'refused' | null`), not `tokenRefused`. One ref holds both cases, and the prompt's wording comes from it.
+- `TokenPrompt.test.ts` got `cleanup()` in its `afterEach` after the lock: each test's form stayed in the document, so the save test found three Save buttons. With the user's go-ahead I unlocked, added that one line, and relocked. No assertion changed.
+- `ui-check.mjs --bare` also requires a 200 from `/api/insight/node-states` and `/api/alerts/recent` after the bare reload, so "no 401s" can't pass just because no gated call ran.
+- Browser check against the running stack (`WATERWORKS_REQUIRE_TOKEN=1`):
+  - `--bare` passed: no token in the address bar, no 401s, and the panel turn rendered.
+  - `--bad-token` showed "That token was refused." with the form above the header.
+  - A scratch check after a bare reload loaded `/audit` and `/metrics` from the strip buttons with status 200. Those tabs still carry `?token=` in their own address bars, as before; that's out of scope here.
+- `scripts/verify.sh --all`: 480 pytest, 251 vitest, `VERIFY OK`.

@@ -17,7 +17,9 @@ proposal shows as "awaiting approval on the desktop" until its
 **Token.** Open `/mobile/?token=<WATERWORKS_API_TOKEN>` once; the page keeps
 the token in localStorage and strips it from the URL. An iOS homescreen
 install gets its own storage, so it asks for the token once more through a
-form.
+form. The desktop page keeps it the same way under the same key
+(`waterworks.apiToken`; `tests/test_mobile.py` checks they match), so on one
+browser a token stored by either page serves both.
 
 **What it reads** (all gated by the token):
 

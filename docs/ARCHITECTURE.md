@@ -206,7 +206,10 @@ state or returns operator content (`chat-ui/auth.py`): a bearer header or
 `?token=` query param, compared with `secrets.compare_digest`. The other
 routes stay open by review; `auth.py`'s docstring says which and why, and
 `tests/test_route_gates.py` fails for any new route that is neither gated nor
-on the reviewed open list. The desktop opens `/audit` and `/metrics` with
+on the reviewed open list. `index()` embeds the token in the desktop page
+only for a request that presented it; the page keeps it in localStorage,
+strips it from the address bar (`lib/api.ts`), and shows a form when a call
+comes back 401. The desktop opens `/audit` and `/metrics` with
 `?token=`, since a new tab can't carry the header. If the token is unset, the
 server generates one at startup and logs it. This is a demo-scope
 shared-secret gate, not a login system.
