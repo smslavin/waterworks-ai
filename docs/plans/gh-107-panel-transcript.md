@@ -100,3 +100,8 @@ function, `analysisOf(content, verdict)`, which both use. Nothing here parses te
   card and expand its analysis; pinned (#101) and floating.
 
 ## Changes during build
+- `useVerdict` also exports `statusKeyOf()`, so a past turn's card gets the same status color as the live one.
+- Scrolling to the current question lives in `PanelHistory`, not in each panel: one place for all three.
+- Found in review, fixed after unlocking: `PanelHistory` keyed expanded turns by position, so a new conversation inherited the old one's expanded turns. It now clears them when the history shrinks; a fifth test ("starts the next conversation with its earlier turns collapsed") covers it, mutation-checked.
+- AreaPanel and PlantPanel have no transcript test of their own: they share `PanelHistory` and `usePanelStream`, and the type check covers their wiring. The browser check covers them.
+- Manual browser check not done in this session.

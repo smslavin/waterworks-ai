@@ -1,8 +1,16 @@
 import { computed, ref } from 'vue'
-import { useChatStore } from '@/stores/chat'
+import { useChatStore, type Verdict } from '@/stores/chat'
 import { useSSE, type SSEMessage, type SSEOptions } from '@/composables/useSSE'
 import { useVerdict } from '@/composables/useVerdict'
 import { renderText } from '@/utils/renderText'
+
+/** A finished turn, kept so the panel can show the whole conversation
+ *  (gh-107). `question` is null for the panel's automatic first prompt. */
+export interface PanelTurn {
+  question: string | null
+  content: string
+  verdict: Verdict | null
+}
 
 /** Matches the backend's CONTEXT_WINDOW_TOKENS default (claude_loop.py). */
 const CONTEXT_WINDOW_TOKENS = 200_000
@@ -24,6 +32,10 @@ export function usePanelStream(key: string, options: () => SSEOptions) {
   const followUpText = ref('')
   const analysisExpanded = ref(false)
   const conversationLog = ref<SSEMessage[]>([])
+  // Display only: what goes to /api/chat is conversationLog. Lasts for the
+  // panel's current conversation; begin() and reset() clear it (gh-107).
+  const history = ref<PanelTurn[]>([])
+  const currentQuestion = ref<string | null>(null)
 
   const contextPct = computed(() => {
     const tokens = chat.inputTokens[key] ?? 0
@@ -40,6 +52,8 @@ export function usePanelStream(key: string, options: () => SSEOptions) {
   function reset() {
     followUpText.value = ''
     analysisExpanded.value = false
+    history.value = []
+    currentQuestion.value = null
     stopStream(key)
   }
 
@@ -47,6 +61,8 @@ export function usePanelStream(key: string, options: () => SSEOptions) {
   function begin(prompt: string) {
     const initial: SSEMessage = { role: 'user', content: prompt }
     conversationLog.value = [initial]
+    history.value = []
+    currentQuestion.value = null
     stream(key, [initial], options())
   }
 
@@ -55,6 +71,13 @@ export function usePanelStream(key: string, options: () => SSEOptions) {
     if (!text || isStreaming.value) return
     followUpText.value = ''
     analysisExpanded.value = false
+    // Not streaming (checked above), so the current turn is complete and
+    // chat.verdict[key] is still its verdict: the next stream clears it.
+    history.value = [
+      ...history.value,
+      { question: currentQuestion.value, content: content.value, verdict: chat.verdict[key] ?? null },
+    ]
+    currentQuestion.value = text
     const messages: SSEMessage[] = [
       ...conversationLog.value,
       { role: 'assistant', content: content.value },
@@ -66,7 +89,7 @@ export function usePanelStream(key: string, options: () => SSEOptions) {
 
   return {
     isStreaming, streamDone, content, renderedContent,
-    followUpText, analysisExpanded, conversationLog, contextPct,
+    followUpText, analysisExpanded, conversationLog, history, currentQuestion, contextPct,
     statusLine, reset, begin, sendFollowUp,
     ...useVerdict(key),
   }

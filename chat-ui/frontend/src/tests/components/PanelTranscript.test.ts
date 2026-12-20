@@ -129,4 +129,23 @@ describe('panel conversation transcript (gh-107)', () => {
     expect(panelText()).not.toContain('UV_01 first answer.')
     expect(panelText()).not.toContain('anything else?')
   })
+
+  it('starts the next conversation with its earlier turns collapsed', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(sseResponse('UV_01 answer.', 'Anomaly Detected'))
+      .mockResolvedValueOnce(sseResponse('UV_01 follow-up.'))
+      .mockResolvedValueOnce(sseResponse('RawWater_01 answer.', 'Normal'))
+      .mockResolvedValueOnce(sseResponse('RawWater_01 follow-up.')))
+    const ui = await openNode('UV_01')
+    await askFollowUp('more?')
+    await fireEvent.click(document.querySelector('#node-panel .history-expand')!)
+    expect(document.querySelector('#node-panel .history-body')).not.toBeNull()
+
+    ui.setActiveNode('RawWater_01')
+    await flushPromises()
+    await askFollowUp('and here?')
+
+    // The earlier turn carries a verdict, so collapsed means no analysis body.
+    expect(document.querySelector('#node-panel .history-body')).toBeNull()
+  })
 })

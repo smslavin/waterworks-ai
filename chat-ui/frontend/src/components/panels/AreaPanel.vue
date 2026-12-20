@@ -5,6 +5,7 @@ import { usePanelStream } from '@/composables/usePanelStream'
 import { renderText } from '@/utils/renderText'
 import SpecialistBadges from './SpecialistBadges.vue'
 import PinButton from './PinButton.vue'
+import PanelHistory from './PanelHistory.vue'
 
 const ui = useUIStore()
 
@@ -15,7 +16,7 @@ const panelMaxHeight = ref(600)
 
 const {
   isStreaming, streamDone, renderedContent, followUpText, analysisExpanded,
-  statusLine, reset, begin, sendFollowUp,
+  statusLine, reset, begin, sendFollowUp, history, currentQuestion,
   verdict, analysisText, statusKey,
 } = usePanelStream(KEY, () => ({ mode: ui.multiAgent ? 'multi' : 'single' }))
 
@@ -81,6 +82,7 @@ watch(() => ui.activeArea, async (area, oldArea) => {
     </div>
     <SpecialistBadges :stream-key="KEY" />
     <div class="panel-scroll">
+      <PanelHistory :turns="history" :current-question="currentQuestion" />
       <!-- Analyzing skeleton while streaming -->
       <div v-if="isStreaming" class="panel-analyzing">
         <div class="skeleton-line" style="width: 82%" />
