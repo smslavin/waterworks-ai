@@ -106,7 +106,7 @@ onMounted(async () => {
         <div
           id="topo-canvas"
           class="topo-canvas"
-          @click="ui.dismissPanels()"
+          @click="ui.canvasClicked()"
         >
           <TopoColumns />
           <TopoEdges />
@@ -114,6 +114,13 @@ onMounted(async () => {
           <AreaPanel />
           <PlantPanel />
         </div>
+        <!-- Pinned panels teleport in here (gh-101). Always in the DOM, so the
+             teleport target never disappears under a mounted panel. -->
+        <aside
+          id="panel-drawer"
+          class="panel-drawer"
+          :class="{ open: ui.panelPinned && ui.activePanel !== null }"
+        />
         <ApprovalPanel />
       </div>
     </div>
@@ -145,8 +152,25 @@ onMounted(async () => {
 
 .topo-canvas {
   flex: 1;
+  min-width: 0;
   position: relative;
   overflow: hidden;
   display: flex;
+}
+
+/* Compresses the canvas rather than covering it; TopoEdges' ResizeObserver
+   redraws the edges. No width transition: edges would redraw every frame. */
+.panel-drawer {
+  display: none;
+  flex: 0 1 380px;
+  min-width: 300px;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-bg2);
+  overflow: hidden;
+}
+
+.panel-drawer.open {
+  display: flex;
+  flex-direction: column;
 }
 </style>

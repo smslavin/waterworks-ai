@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
-import { useUIStore } from '@/stores/ui'
+import { useUIStore, PANEL_PINNED_KEY } from '@/stores/ui'
 
 describe('useUIStore', () => {
   beforeEach(() => {
@@ -174,5 +174,77 @@ describe('useUIStore', () => {
       ui.toggleReactive()
       expect(ui.reactiveOn).toBe(true)
     })
+  })
+})
+
+// gh-101: pinning the panel into the right-side drawer.
+// The test environment's global localStorage is unusable (Node's own
+// experimental one shadows jsdom's), so each test gets an in-memory one.
+function memoryStorage(): Storage {
+  const data = new Map<string, string>()
+  return {
+    get length() { return data.size },
+    clear: () => data.clear(),
+    getItem: (k: string) => data.get(k) ?? null,
+    key: (i: number) => [...data.keys()][i] ?? null,
+    removeItem: (k: string) => { data.delete(k) },
+    setItem: (k: string, v: string) => { data.set(k, String(v)) },
+  }
+}
+
+describe('panel pin (gh-101)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', memoryStorage())
+    setActivePinia(createPinia())
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('starts unpinned', () => {
+    expect(useUIStore().panelPinned).toBe(false)
+  })
+
+  it('togglePanelPin flips the setting and saves it', () => {
+    const ui = useUIStore()
+    ui.togglePanelPin()
+    expect(ui.panelPinned).toBe(true)
+    expect(localStorage.getItem(PANEL_PINNED_KEY)).toBe('1')
+    ui.togglePanelPin()
+    expect(ui.panelPinned).toBe(false)
+    expect(localStorage.getItem(PANEL_PINNED_KEY)).toBe('0')
+  })
+
+  it('a fresh store reads the saved setting back', () => {
+    localStorage.setItem(PANEL_PINNED_KEY, '1')
+    expect(useUIStore().panelPinned).toBe(true)
+  })
+
+  it('canvasClicked closes a floating panel', () => {
+    const ui = useUIStore()
+    ui.setActiveNode('UV_01')
+    ui.canvasClicked()
+    expect(ui.activePanel).toBeNull()
+  })
+
+  it('canvasClicked leaves a pinned panel open but closes flyouts', () => {
+    const ui = useUIStore()
+    ui.togglePanelPin()
+    ui.setActiveNode('UV_01')
+    ui.toggleFlyout('health')
+    ui.canvasClicked()
+    expect(ui.activePanel).toBe('node')
+    expect(ui.activeNodeId).toBe('UV_01')
+    expect(ui.activeFlyout).toBeNull()
+  })
+
+  it('dismissPanels (Escape) still closes a pinned panel and keeps the pin', () => {
+    const ui = useUIStore()
+    ui.togglePanelPin()
+    ui.setActiveNode('UV_01')
+    ui.dismissPanels()
+    expect(ui.activePanel).toBeNull()
+    expect(ui.panelPinned).toBe(true)
   })
 })

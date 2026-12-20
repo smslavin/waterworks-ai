@@ -96,3 +96,9 @@ their node (`useNodePanel.positionPanel`), and only one is open at a time
   the panel floats beside its node again.
 
 ## Changes during build
+- The pinned-aware canvas click lives in the ui store (`canvasClicked()`), not inline in App.vue, so it's unit-tested. While pinned it still closes flyouts and the site nav.
+- Narrow windows: rather than a canvas `min-width` with scrolling columns, the drawer shrinks (`flex: 0 1 380px`, `min-width: 300px`) and the canvas keeps `min-width: 0`. Scrolling the canvas would offset the edge geometry, which TopoEdges computes from `getBoundingClientRect`.
+- Drawer test lives in `src/tests/components/PanelDrawer.test.ts`, with a small harness that mirrors App.vue's canvas/drawer layout instead of mounting App.vue (which fetches on mount). Mutation-checked: with the Teleport disabled, 4 of its 6 tests fail.
+- Tests stub `localStorage` with an in-memory one: Node's experimental global shadows jsdom's in this environment. The store already falls back to "unpinned" when storage throws.
+- `chat-ui/static/` rebuilt and committed with the source.
+- Manual browser pass not done in this session (no browser available to the build). Still to do before merge: pin a panel, three-turn conversation, reload, unpin.
