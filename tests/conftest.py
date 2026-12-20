@@ -1,8 +1,24 @@
 import asyncio
+import atexit
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
+
+# audit.py writes audit_log_opened as soon as it is imported, and pytest
+# imports conftest before any test module: redirect both audit logs here so
+# the suite (and every subprocess it starts) never touches the real ones
+# (gh-106). Forced, not defaulted: a shell export must not win either.
+# Tests that exercise the log still set their own path with monkeypatch.
+_audit_scratch = tempfile.mkdtemp(prefix="waterworks-tests-audit-")
+atexit.register(shutil.rmtree, _audit_scratch, ignore_errors=True)
+os.environ["AUDIT_LOG_PATH"] = os.path.join(_audit_scratch, "audit.jsonl")
+os.environ["ENTERPRISE_AUDIT_LOG_PATH"] = os.path.join(
+    _audit_scratch, "enterprise-audit.jsonl"
+)
 
 root = Path(__file__).parent.parent
 sys.path.insert(0, str(root / "chat-ui"))

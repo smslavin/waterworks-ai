@@ -132,16 +132,41 @@ def test_orchestrator_session_is_audited_with_site_ids(monkeypatch, tmp_path):
 def test_orchestrator_never_writes_to_a_plants_audit_log(tmp_path):
     """The shared root .env may point AUDIT_LOG_PATH at a plant's log; the
     orchestrator must override it before audit reads it at import. Run in a
-    fresh interpreter: this test process has already imported audit."""
+    fresh interpreter: this test process has already imported audit.
+
+    The real audit writes audit_log_opened to that default path the moment
+    it is imported, which is the real enterprise log (gh-106). So the
+    subprocess gets a stub audit that only records AUDIT_LOG_PATH as it
+    stood when enterprise_loop imported it; test_audit.py covers audit
+    reading the variable at import."""
     import os
     import subprocess
+    import textwrap
 
     env = {k: v for k, v in os.environ.items() if k != "ENTERPRISE_AUDIT_LOG_PATH"}
     env["AUDIT_LOG_PATH"] = str(tmp_path / "plant-audit.jsonl")
-    code = (
-        "import sys; sys.path[:0] = [{e!r}, {o!r}]\n"
-        "import enterprise_loop, audit; print(audit.LOG_PATH)"
-    ).format(e=str(root / "enterprise"), o=str(root / "enterprise" / "orchestrator"))
+    code = textwrap.dedent("""\
+        import importlib.abc, importlib.util, os, sys
+
+        class StubAudit(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+            def find_spec(self, name, path, target=None):
+                if name == "audit":
+                    return importlib.util.spec_from_loader(name, self)
+
+            def create_module(self, spec):
+                return None
+
+            def exec_module(self, module):
+                module.LOG_PATH = os.environ.get("AUDIT_LOG_PATH")
+                module.log = lambda *a, **k: None
+
+        sys.meta_path.insert(0, StubAudit())
+        sys.path[:0] = [{e!r}, {o!r}]
+        import enterprise_loop, audit
+        print(audit.LOG_PATH)
+        """).format(
+        e=str(root / "enterprise"), o=str(root / "enterprise" / "orchestrator")
+    )
     out = subprocess.run(
         [sys.executable, "-c", code],
         env=env,
