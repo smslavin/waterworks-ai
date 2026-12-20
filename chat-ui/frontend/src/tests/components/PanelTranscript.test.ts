@@ -32,6 +32,24 @@ function sseResponse(text: string, status?: string) {
   }
 }
 
+/** A response whose verdict carries the given points, as the backend sends it. */
+function sseWithPoints(text: string, points: string[]) {
+  const block = `FINDINGS:\nStatus: Normal\nConfidence: 0.8\nKey observations:\n${points.map(p => `- ${p}`).join('\n')}`
+  const events = [
+    { type: 'text', text: `${text}\n\n${block}` },
+    { type: 'verdict', kind: 'findings', status: 'Normal', confidence: 0.8, overview: null, points, block },
+    { type: 'done' },
+  ]
+  const body = events.map(e => `data: ${JSON.stringify(e)}\n\n`).join('')
+  return {
+    ok: true,
+    status: 200,
+    body: new ReadableStream({
+      start(c) { c.enqueue(new TextEncoder().encode(body)); c.close() },
+    }),
+  }
+}
+
 const Layout = defineComponent({
   setup() {
     return () => h('div', [h('div', { id: 'topo-canvas' }, [h(NodePanel)]), h('aside', { id: 'panel-drawer' })])
@@ -189,5 +207,48 @@ describe('panel conversation transcript (gh-107)', () => {
     // Only the panel's own scroll area may move.
     expect(scrollIntoView).not.toHaveBeenCalled()
     delete (Element.prototype as Partial<Element>).scrollIntoView
+  })
+
+  // A model can put its whole answer in the block (fieldworks-core#53): the
+  // card must stay a summary and show markdown as formatting, not asterisks.
+  it('renders markdown in card points', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(sseWithPoints('Checked.', ['**Flow** is low', 'Power `43 kW`'])))
+    await openNode('UV_01')
+    const card = document.querySelector('#node-panel .verdict-card')!
+    expect(card.textContent).not.toContain('**')
+    expect(card.querySelector('strong')?.textContent).toBe('Flow')
+  })
+
+  it('shows only the first few points of a long block until asked', async () => {
+    const points = Array.from({ length: 12 }, (_, i) => `Observation ${i + 1}`)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(sseWithPoints('Checked.', points)))
+    await openNode('UV_01')
+    const items = () => document.querySelectorAll('#node-panel .verdict-card li')
+    expect(items().length).toBe(4)
+    const more = document.querySelector<HTMLButtonElement>('#node-panel .verdict-card .points-more')!
+    expect(more.textContent).toContain('12')
+    await fireEvent.click(more)
+    expect(items().length).toBe(12)
+  })
+
+  it('keeps a short block whole', async () => {
+    const points = Array.from({ length: 6 }, (_, i) => `Observation ${i + 1}`)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(sseWithPoints('Checked.', points)))
+    await openNode('UV_01')
+    expect(document.querySelectorAll('#node-panel .verdict-card li').length).toBe(6)
+    expect(document.querySelector('#node-panel .verdict-card .points-more')).toBeNull()
+  })
+
+  it('caps and renders points in earlier turns too', async () => {
+    const points = Array.from({ length: 10 }, (_, i) => `**Point** ${i + 1}`)
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(sseWithPoints('Checked.', points))
+      .mockResolvedValueOnce(sseResponse('Follow-up answer.')))
+    await openNode('UV_01')
+    await askFollowUp('and now?')
+    const card = document.querySelector('#node-panel .history-card')!
+    expect(card.querySelectorAll('li').length).toBe(4)
+    expect(card.textContent).not.toContain('**')
   })
 })

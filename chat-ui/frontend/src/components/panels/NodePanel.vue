@@ -8,6 +8,8 @@ import { renderText } from '@/utils/renderText'
 import SaveInsight from './SaveInsight.vue'
 import PinButton from './PinButton.vue'
 import PanelHistory from './PanelHistory.vue'
+import { renderInline } from '@/utils/renderText'
+import { visiblePoints, hiddenPointCount } from '@/utils/points'
 
 const ui = useUIStore()
 const topo = useTopologyStore()
@@ -39,6 +41,9 @@ const hasSaved = computed(() => (activeNode.value?.saveCount ?? 0) > 0)
 const classifyOpen = ref(false)
 
 // The card replaces the text once the response is complete.
+// A long list shows its first points until asked (gh-112); each new
+// verdict starts collapsed again.
+const showAllPoints = ref(false)
 const verdict = computed(() => (streamDone.value ? parsedVerdict.value : null))
 const verdictClass = computed(() => `verdict-${statusKey.value}`)
 const statusText = computed(() => statusLine(`${activeNode.value?.specialist ?? ''} · complete`))
@@ -67,6 +72,7 @@ watch(() => ui.activeNodeId, async (newId) => {
   if (!node) return
   begin(`Please diagnose ${node.id} (${node.equipmentType}) in the ${node.area} area. Use available tools to check current readings and identify any issues.`)
 })
+watch(verdict, () => { showAllPoints.value = false })
 </script>
 
 <template>
@@ -122,8 +128,13 @@ watch(() => ui.activeNodeId, async (newId) => {
           </div>
           <p v-if="verdict.overview" class="verdict-overview">{{ verdict.overview }}</p>
           <ul class="verdict-obs">
-            <li v-for="obs in verdict.points" :key="obs">{{ obs }}</li>
+            <li v-for="point in visiblePoints(verdict.points, showAllPoints)" :key="point" v-html="renderInline(point)" />
           </ul>
+          <button
+            v-if="hiddenPointCount(verdict.points, showAllPoints)"
+            class="points-more"
+            @click.stop="showAllPoints = true"
+          >Show all {{ verdict.points.length }} ↓</button>
           <button class="verdict-expand-btn" @click.stop="analysisExpanded = !analysisExpanded">
             {{ analysisExpanded ? 'Hide analysis ↑' : 'Full analysis ↓' }}
           </button>
@@ -603,5 +614,16 @@ watch(() => ui.activeNodeId, async (newId) => {
   border-radius: 999px;
   padding: 1px 5px;
   line-height: 1.4;
+}
+
+/* "Show all N" under a long verdict list (gh-112). */
+.points-more {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 11px;
+  color: var(--color-text2);
+  cursor: pointer;
 }
 </style>

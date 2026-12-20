@@ -52,3 +52,16 @@ export function renderText(raw: string): string {
     })
     .join('\n')
 }
+
+/** One line of model text as inline HTML: escaped, with bold, italic and
+ *  code only, no paragraphs or lists. For verdict card points, which models
+ *  sometimes write in markdown (fieldworks-core#53). */
+export function renderInline(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+}
