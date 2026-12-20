@@ -6,6 +6,7 @@ import { usePanelStream } from '@/composables/usePanelStream'
 import { renderText } from '@/utils/renderText'
 import SpecialistBadges from './SpecialistBadges.vue'
 import PinButton from './PinButton.vue'
+import PanelHistory from './PanelHistory.vue'
 
 export type CrumbLevel = 'plant' | 'region' | 'enterprise'
 
@@ -65,7 +66,7 @@ const chatMode = computed<'single' | 'multi' | 'enterprise'>(() => {
 // minutes. The panel goes straight from skeleton to card.
 const {
   isStreaming, streamDone, renderedContent, followUpText, analysisExpanded,
-  statusLine, reset, begin, sendFollowUp,
+  statusLine, reset, begin, sendFollowUp, history, currentQuestion,
   verdict: summary, analysisText, statusKey,
 } = usePanelStream(KEY, () => ({ mode: chatMode.value }))
 
@@ -120,6 +121,7 @@ watch(() => ui.activePanel, async (panel, prev) => {
     </div>
     <SpecialistBadges :stream-key="KEY" />
     <div class="panel-scroll">
+      <PanelHistory :turns="history" :current-question="currentQuestion" />
       <!-- Analyzing skeleton — shown until a SUMMARY block is parseable, not
            until the whole response finishes. Region/Enterprise turns fan
            out across multiple plants and can take minutes, but the model

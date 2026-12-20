@@ -7,6 +7,7 @@ import { usePanelStream } from '@/composables/usePanelStream'
 import { renderText } from '@/utils/renderText'
 import SaveInsight from './SaveInsight.vue'
 import PinButton from './PinButton.vue'
+import PanelHistory from './PanelHistory.vue'
 
 const ui = useUIStore()
 const topo = useTopologyStore()
@@ -15,7 +16,7 @@ const { panelTop, panelLeft, arrowSide, panelMaxHeight, positionPanel } = useNod
 const activeNode = computed(() => ui.activeNodeId ? topo.nodeById(ui.activeNodeId) : null)
 const {
   isStreaming, streamDone, renderedContent, followUpText, analysisExpanded,
-  statusLine, reset, begin, sendFollowUp,
+  statusLine, reset, begin, sendFollowUp, history, currentQuestion,
   verdict: parsedVerdict, analysisText, statusKey,
 } = usePanelStream('node', () => ({
   mode: ui.multiAgent ? 'multi' : 'single',
@@ -103,6 +104,7 @@ watch(() => ui.activeNodeId, async (newId) => {
     </div>
 
     <div class="panel-scroll">
+      <PanelHistory :turns="history" :current-question="currentQuestion" />
       <!-- Analyzing skeleton while streaming -->
       <div v-if="isStreaming" class="panel-analyzing">
         <div class="skeleton-line" style="width: 82%" />
