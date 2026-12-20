@@ -122,6 +122,8 @@ Healthy output ends with `VERIFY OK` (~470 passed in ~15s), using the root `.ven
 
 `tests/conftest.py` gives a fresh LadybugDB via `tmp_path`, a seeded simulator and DuckDB. MCP tool functions are called directly, no SSE. Agent-loop tests (real API calls) are a separate slow suite; keep them out of the unit run. Topology-builder's inference tests live in fieldworks-core.
 
+**UI changes get a browser check before they're called done**: `node scripts/ui-check.mjs` drives the running stack in headless Chromium and screenshots the node panel per turn. It replays recorded `/api/chat` streams from `scripts/ui-fixtures/` by default (add one for the case at hand); `--live` runs a real diagnosis. Look at the screenshots; vitest under jsdom doesn't lay anything out.
+
 ## Frontend development
 
 Source in `chat-ui/frontend/`; the backend serves the build from `chat-ui/static/` (never edit that). From `chat-ui/frontend/`:

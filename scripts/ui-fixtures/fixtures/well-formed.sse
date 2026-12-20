@@ -1,0 +1,82 @@
+data: {"type": "text", "text": "RawWater_01 is running, "}
+
+data: {"type": "text", "text": "but its Running flag dis"}
+
+data: {"type": "text", "text": "agrees with the process "}
+
+data: {"type": "text", "text": "data. Flow, pressure and"}
+
+data: {"type": "text", "text": " power all show a pump t"}
+
+data: {"type": "text", "text": "hat is moving water.\n\n**"}
+
+data: {"type": "text", "text": "Current readings (18:21:"}
+
+data: {"type": "text", "text": "30 UTC, good quality)**\n"}
+
+data: {"type": "text", "text": "- Running: 0\n- Flow: 301"}
+
+data: {"type": "text", "text": ".0 L/min\n- Pressure: 5.1"}
+
+data: {"type": "text", "text": "6 bar\n- Power: 44.37 kW\n"}
+
+data: {"type": "text", "text": "\nFlow is back in the nor"}
+
+data: {"type": "text", "text": "mal 200\u2013450 L/min band a"}
+
+data: {"type": "text", "text": "fter the low-flow episod"}
+
+data: {"type": "text", "text": "e between 17:30 and 17:4"}
+
+data: {"type": "text", "text": "7. The suction_starvatio"}
+
+data: {"type": "text", "text": "n history (11-22 and 11-"}
+
+data: {"type": "text", "text": "26) shows no sign of rec"}
+
+data: {"type": "text", "text": "urring.\n\n**Recommended f"}
+
+data: {"type": "text", "text": "ollow-up**\n- Check the s"}
+
+data: {"type": "text", "text": "ource of the Running tag"}
+
+data: {"type": "text", "text": ".\n- Watch flow over the "}
+
+data: {"type": "text", "text": "next few minutes.\n\nFINDI"}
+
+data: {"type": "text", "text": "NGS:\nStatus: Anomaly Det"}
+
+data: {"type": "text", "text": "ected\nConfidence: 0.7\nKe"}
+
+data: {"type": "verdict", "kind": "findings", "status": "Anomaly Detected", "confidence": 0.7, "overview": null, "points": [], "block": "FINDINGS:\nStatus: Anomaly Detected\nConfidence: 0.7"}
+
+data: {"type": "text", "text": "y observations:\n- Runnin"}
+
+data: {"type": "text", "text": "g = 0 while flow, pressu"}
+
+data: {"type": "text", "text": "re and power show the pu"}
+
+data: {"type": "text", "text": "mp moving water.\n- Flow "}
+
+data: {"type": "text", "text": "is back in the normal ba"}
+
+data: {"type": "text", "text": "nd after the 17:30\u201317:47"}
+
+data: {"type": "text", "text": " low-flow episode.\n- No "}
+
+data: {"type": "text", "text": "sign of the earlier suct"}
+
+data: {"type": "text", "text": "ion starvation recurring"}
+
+data: {"type": "text", "text": ".\n- Most likely a faulty"}
+
+data: {"type": "text", "text": " or stale Running status"}
+
+data: {"type": "text", "text": " tag.\n- No control actio"}
+
+data: {"type": "text", "text": "n proposed.\n"}
+
+data: {"type": "verdict", "kind": "findings", "status": "Anomaly Detected", "confidence": 0.7, "overview": null, "points": ["Running = 0 while flow, pressure and power show the pump moving water.", "Flow is back in the normal band after the 17:30\u201317:47 low-flow episode.", "No sign of the earlier suction starvation recurring.", "Most likely a faulty or stale Running status tag.", "No control action proposed."], "block": "FINDINGS:\nStatus: Anomaly Detected\nConfidence: 0.7\nKey observations:\n- Running = 0 while flow, pressure and power show the pump moving water.\n- Flow is back in the normal band after the 17:30\u201317:47 low-flow episode.\n- No sign of the earlier suction starvation recurring.\n- Most likely a faulty or stale Running status tag.\n- No control action proposed."}
+
+data: {"type": "done", "input_tokens": 1200}
+

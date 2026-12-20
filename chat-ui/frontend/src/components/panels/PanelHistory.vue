@@ -2,7 +2,8 @@
 import { nextTick, ref, watch } from 'vue'
 import type { PanelTurn } from '@/composables/usePanelStream'
 import { analysisOf, statusKeyOf } from '@/composables/useVerdict'
-import { renderText } from '@/utils/renderText'
+import { renderInline, renderText } from '@/utils/renderText'
+import { hiddenPointCount, visiblePoints } from '@/utils/points'
 
 // Earlier turns of a panel's conversation, above the current answer (gh-107).
 // Renders snapshots only: status and topology colors follow the live turn.
@@ -11,27 +12,46 @@ const props = defineProps<{
   currentQuestion: string | null
 }>()
 
-const expanded = ref<Set<number>>(new Set())
+// Earlier turns stay fully shown, as they were when answered; the operator
+// can collapse one to its card (gh-112).
+const collapsed = ref<Set<number>>(new Set())
 
 function toggle(i: number) {
-  const next = new Set(expanded.value)
+  const next = new Set(collapsed.value)
   if (next.has(i)) next.delete(i)
   else next.add(i)
-  expanded.value = next
+  collapsed.value = next
 }
 
-// A new conversation starts with every turn collapsed: expanded is keyed by
-// position, so it must not carry over to the next conversation's turns.
+// Turns whose long verdict list is shown in full (gh-112).
+const allPoints = ref<Set<number>>(new Set())
+
+function showAllPoints(i: number) {
+  allPoints.value = new Set(allPoints.value).add(i)
+}
+
+// Keyed by position, so neither may carry over to the next conversation.
 watch(() => props.turns.length, (n, prev) => {
-  if (n < prev) expanded.value = new Set()
+  if (n < prev) {
+    collapsed.value = new Set()
+    allPoints.value = new Set()
+  }
 })
 
-// When a follow-up goes out, bring it to the top of the panel's scroll area.
+// When a follow-up goes out, move only the panel's own scroll area, never
+// scrollIntoView: that also scrolls ancestors (the topology canvas, the
+// page). The question lands 40% down, with the previous turn's end above it
+// and room below for the answer as it streams.
+const QUESTION_AT = 0.4
 const currentEl = ref<HTMLElement | null>(null)
 watch(() => props.currentQuestion, async (q) => {
   if (!q) return
   await nextTick()
-  currentEl.value?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+  const el = currentEl.value
+  const scroller = el?.closest<HTMLElement>('.panel-scroll')
+  if (!el || !scroller) return
+  const offset = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+  scroller.scrollTop = Math.max(0, scroller.scrollTop + offset - scroller.clientHeight * QUESTION_AT)
 })
 </script>
 
@@ -51,18 +71,27 @@ watch(() => props.currentQuestion, async (q) => {
         </div>
         <p v-if="turn.verdict.overview" class="history-overview">{{ turn.verdict.overview }}</p>
         <ul v-if="turn.verdict.points.length" class="history-points">
-          <li v-for="point in turn.verdict.points" :key="point">{{ point }}</li>
+          <li
+            v-for="point in visiblePoints(turn.verdict.points, allPoints.has(i))"
+            :key="point"
+            v-html="renderInline(point)"
+          />
         </ul>
+        <button
+          v-if="hiddenPointCount(turn.verdict.points, allPoints.has(i))"
+          class="points-more"
+          @click.stop="showAllPoints(i)"
+        >Show all {{ turn.verdict.points.length }} ↓</button>
       </div>
 
       <div
-        v-if="!turn.verdict || expanded.has(i)"
+        v-if="!turn.verdict || !collapsed.has(i)"
         class="history-body"
-        :class="{ preview: !expanded.has(i) }"
+        :class="{ preview: collapsed.has(i) }"
         v-html="renderText(analysisOf(turn.content, turn.verdict))"
       />
       <button class="history-expand" @click.stop="toggle(i)">
-        {{ expanded.has(i) ? 'Hide analysis ↑' : 'Full analysis ↓' }}
+        {{ collapsed.has(i) ? 'Show analysis ↓' : 'Collapse ↑' }}
       </button>
     </div>
   </div>
@@ -146,7 +175,25 @@ watch(() => props.currentQuestion, async (q) => {
   color: var(--color-text1);
 }
 
-.history-points { padding-left: 16px; }
+.history-points {
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.history-points li {
+  padding-left: 12px;
+  position: relative;
+}
+
+.history-points li::before {
+  content: '·';
+  position: absolute;
+  left: 0;
+  color: var(--color-text2);
+}
 
 .history-body {
   margin-top: 6px;
@@ -164,6 +211,17 @@ watch(() => props.currentQuestion, async (q) => {
 
 .history-expand {
   margin-top: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 11px;
+  color: var(--color-text2);
+  cursor: pointer;
+}
+
+/* "Show all N" under a long verdict list (gh-112). */
+.points-more {
+  align-self: flex-start;
   padding: 0;
   border: none;
   background: none;

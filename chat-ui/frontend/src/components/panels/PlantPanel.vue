@@ -7,6 +7,8 @@ import { renderText } from '@/utils/renderText'
 import SpecialistBadges from './SpecialistBadges.vue'
 import PinButton from './PinButton.vue'
 import PanelHistory from './PanelHistory.vue'
+import { renderInline } from '@/utils/renderText'
+import { visiblePoints, hiddenPointCount } from '@/utils/points'
 
 export type CrumbLevel = 'plant' | 'region' | 'enterprise'
 
@@ -71,6 +73,11 @@ const {
 } = usePanelStream(KEY, () => ({ mode: chatMode.value }))
 
 const statusText = computed(() => statusLine(`${titleText.value} · complete`))
+
+// A long list shows its first points until asked (gh-112); each new
+// verdict starts collapsed again.
+const showAllPoints = ref(false)
+watch(summary, () => { showAllPoints.value = false })
 const summaryClass = computed(() => `summary-${statusKey.value}`)
 
 function positionPanel() {
@@ -145,8 +152,13 @@ watch(() => ui.activePanel, async (panel, prev) => {
           </div>
           <p v-if="summary.overview" class="summary-overview">{{ summary.overview }}</p>
           <ul v-if="summary.points.length" class="summary-points">
-            <li v-for="point in summary.points" :key="point">{{ point }}</li>
+            <li v-for="point in visiblePoints(summary.points, showAllPoints)" :key="point" v-html="renderInline(point)" />
           </ul>
+          <button
+            v-if="hiddenPointCount(summary.points, showAllPoints)"
+            class="points-more"
+            @click.stop="showAllPoints = true"
+          >Show all {{ summary.points.length }} ↓</button>
           <button class="expand-btn" @click.stop="analysisExpanded = !analysisExpanded">
             {{ analysisExpanded ? 'Hide analysis ↑' : 'Full analysis ↓' }}
           </button>
@@ -434,5 +446,16 @@ watch(() => ui.activePanel, async (panel, prev) => {
 .panel-send:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+/* "Show all N" under a long verdict list (gh-112). */
+.points-more {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 11px;
+  color: var(--color-text2);
+  cursor: pointer;
 }
 </style>

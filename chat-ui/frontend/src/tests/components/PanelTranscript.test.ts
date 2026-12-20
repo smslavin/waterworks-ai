@@ -32,6 +32,24 @@ function sseResponse(text: string, status?: string) {
   }
 }
 
+/** A response whose verdict carries the given points, as the backend sends it. */
+function sseWithPoints(text: string, points: string[]) {
+  const block = `FINDINGS:\nStatus: Normal\nConfidence: 0.8\nKey observations:\n${points.map(p => `- ${p}`).join('\n')}`
+  const events = [
+    { type: 'text', text: `${text}\n\n${block}` },
+    { type: 'verdict', kind: 'findings', status: 'Normal', confidence: 0.8, overview: null, points, block },
+    { type: 'done' },
+  ]
+  const body = events.map(e => `data: ${JSON.stringify(e)}\n\n`).join('')
+  return {
+    ok: true,
+    status: 200,
+    body: new ReadableStream({
+      start(c) { c.enqueue(new TextEncoder().encode(body)); c.close() },
+    }),
+  }
+}
+
 const Layout = defineComponent({
   setup() {
     return () => h('div', [h('div', { id: 'topo-canvas' }, [h(NodePanel)]), h('aside', { id: 'panel-drawer' })])
@@ -130,7 +148,34 @@ describe('panel conversation transcript (gh-107)', () => {
     expect(panelText()).not.toContain('anything else?')
   })
 
-  it('starts the next conversation with its earlier turns collapsed', async () => {
+  // gh-112: earlier turns stay fully shown, as they were when answered.
+  it('shows an earlier turn\'s full analysis by default', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(sseResponse('Flow is dropping on UV_01.', 'Anomaly Detected'))
+      .mockResolvedValueOnce(sseResponse('Flow has stabilized.')))
+    await openNode('UV_01')
+    await askFollowUp('is flow still dropping?')
+
+    const body = document.querySelector('#node-panel .history-turn .history-body')
+    expect(body).not.toBeNull()
+    expect(body?.classList.contains('preview')).toBe(false)
+  })
+
+  it('collapses an earlier turn to its card on request', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(sseResponse('Flow is dropping on UV_01.', 'Anomaly Detected'))
+      .mockResolvedValueOnce(sseResponse('Flow has stabilized.')))
+    await openNode('UV_01')
+    await askFollowUp('is flow still dropping?')
+
+    const toggle = document.querySelector<HTMLButtonElement>('#node-panel .history-expand')!
+    expect(toggle.textContent).toContain('Collapse')
+    await fireEvent.click(toggle)
+    expect(document.querySelector('#node-panel .history-turn .history-body')).toBeNull()
+    expect(document.querySelector('#node-panel .history-card')).not.toBeNull()
+  })
+
+  it('starts the next conversation with its earlier turns shown again', async () => {
     vi.stubGlobal('fetch', vi.fn()
       .mockResolvedValueOnce(sseResponse('UV_01 answer.', 'Anomaly Detected'))
       .mockResolvedValueOnce(sseResponse('UV_01 follow-up.'))
@@ -139,13 +184,71 @@ describe('panel conversation transcript (gh-107)', () => {
     const ui = await openNode('UV_01')
     await askFollowUp('more?')
     await fireEvent.click(document.querySelector('#node-panel .history-expand')!)
-    expect(document.querySelector('#node-panel .history-body')).not.toBeNull()
+    expect(document.querySelector('#node-panel .history-turn .history-body')).toBeNull()
 
     ui.setActiveNode('RawWater_01')
     await flushPromises()
     await askFollowUp('and here?')
 
-    // The earlier turn carries a verdict, so collapsed means no analysis body.
-    expect(document.querySelector('#node-panel .history-body')).toBeNull()
+    // Collapsing is per conversation: the new conversation's turn is shown.
+    expect(document.querySelector('#node-panel .history-turn .history-body')).not.toBeNull()
+  })
+
+  it('never scrolls the page or canvas to reach a follow-up', async () => {
+    const scrollIntoView = vi.fn<Element["scrollIntoView"]>()
+    Element.prototype.scrollIntoView = scrollIntoView
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(sseResponse('Flow is dropping on UV_01.', 'Anomaly Detected'))
+      .mockResolvedValueOnce(sseResponse('Flow has stabilized.')))
+    await openNode('UV_01')
+    await askFollowUp('is flow still dropping?')
+
+    // scrollIntoView also scrolls ancestors (the topology canvas, the page).
+    // Only the panel's own scroll area may move.
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    delete (Element.prototype as Partial<Element>).scrollIntoView
+  })
+
+  // A model can put its whole answer in the block (fieldworks-core#53): the
+  // card must stay a summary and show markdown as formatting, not asterisks.
+  it('renders markdown in card points', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(sseWithPoints('Checked.', ['**Flow** is low', 'Power `43 kW`'])))
+    await openNode('UV_01')
+    const card = document.querySelector('#node-panel .verdict-card')!
+    expect(card.textContent).not.toContain('**')
+    expect(card.querySelector('strong')?.textContent).toBe('Flow')
+  })
+
+  it('shows only the first few points of a long block until asked', async () => {
+    const points = Array.from({ length: 12 }, (_, i) => `Observation ${i + 1}`)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(sseWithPoints('Checked.', points)))
+    await openNode('UV_01')
+    const items = () => document.querySelectorAll('#node-panel .verdict-card li')
+    expect(items().length).toBe(4)
+    const more = document.querySelector<HTMLButtonElement>('#node-panel .verdict-card .points-more')!
+    expect(more.textContent).toContain('12')
+    await fireEvent.click(more)
+    expect(items().length).toBe(12)
+  })
+
+  it('keeps a short block whole', async () => {
+    const points = Array.from({ length: 6 }, (_, i) => `Observation ${i + 1}`)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(sseWithPoints('Checked.', points)))
+    await openNode('UV_01')
+    expect(document.querySelectorAll('#node-panel .verdict-card li').length).toBe(6)
+    expect(document.querySelector('#node-panel .verdict-card .points-more')).toBeNull()
+  })
+
+  it('caps and renders points in earlier turns too', async () => {
+    const points = Array.from({ length: 10 }, (_, i) => `**Point** ${i + 1}`)
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(sseWithPoints('Checked.', points))
+      .mockResolvedValueOnce(sseResponse('Follow-up answer.')))
+    await openNode('UV_01')
+    await askFollowUp('and now?')
+    const card = document.querySelector('#node-panel .history-card')!
+    expect(card.querySelectorAll('li').length).toBe(4)
+    expect(card.textContent).not.toContain('**')
   })
 })

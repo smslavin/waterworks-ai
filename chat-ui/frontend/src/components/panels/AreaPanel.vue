@@ -6,6 +6,8 @@ import { renderText } from '@/utils/renderText'
 import SpecialistBadges from './SpecialistBadges.vue'
 import PinButton from './PinButton.vue'
 import PanelHistory from './PanelHistory.vue'
+import { renderInline } from '@/utils/renderText'
+import { visiblePoints, hiddenPointCount } from '@/utils/points'
 
 const ui = useUIStore()
 
@@ -24,6 +26,9 @@ const visible = computed(() => ui.activePanel === 'area')
 const statusText = computed(() => statusLine(`${ui.activeArea} area · complete`))
 
 // The card replaces the text once the response is complete.
+// A long list shows its first points until asked (gh-112); each new
+// verdict starts collapsed again.
+const showAllPoints = ref(false)
 const summary = computed(() => (streamDone.value ? verdict.value : null))
 const summaryClass = computed(() => `summary-${statusKey.value}`)
 
@@ -60,6 +65,7 @@ watch(() => ui.activeArea, async (area, oldArea) => {
   positionPanel(area)
   begin(`Analyze the ${area} process area of the Waterworks plant. Use available tools to check all equipment in this area and provide a status summary including any alarms or anomalies.`)
 })
+watch(summary, () => { showAllPoints.value = false })
 </script>
 
 <template>
@@ -99,8 +105,13 @@ watch(() => ui.activeArea, async (area, oldArea) => {
           </div>
           <p v-if="summary.overview" class="summary-overview">{{ summary.overview }}</p>
           <ul v-if="summary.points.length" class="summary-points">
-            <li v-for="point in summary.points" :key="point">{{ point }}</li>
+            <li v-for="point in visiblePoints(summary.points, showAllPoints)" :key="point" v-html="renderInline(point)" />
           </ul>
+          <button
+            v-if="hiddenPointCount(summary.points, showAllPoints)"
+            class="points-more"
+            @click.stop="showAllPoints = true"
+          >Show all {{ summary.points.length }} ↓</button>
           <button class="expand-btn" @click.stop="analysisExpanded = !analysisExpanded">
             {{ analysisExpanded ? 'Hide analysis ↑' : 'Full analysis ↓' }}
           </button>
@@ -389,5 +400,16 @@ watch(() => ui.activeArea, async (area, oldArea) => {
 .panel-send:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+/* "Show all N" under a long verdict list (gh-112). */
+.points-more {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 11px;
+  color: var(--color-text2);
+  cursor: pointer;
 }
 </style>
