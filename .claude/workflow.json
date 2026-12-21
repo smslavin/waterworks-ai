@@ -1,0 +1,9 @@
+{
+  "protected": [
+    { "path": "chat-ui/static/*", "reason": "build output, overwritten by 'npm run build' in chat-ui/frontend/. Edit the source under chat-ui/frontend/src/ instead." },
+    { "path": "mcp-aggregator/server/*", "reason": "git submodule. Changes belong upstream in the mcp-aggregator repo." }
+  ],
+  "tests": ["tests/*", "*/tests/*", "*.test.ts", "*.spec.ts", "chat-ui/frontend/e2e/*"],
+  "format": { "py": ".venv/bin/black -q" },
+  "format_skip": ["mcp-aggregator/*", "mcp-servers/*", "*/.venv/*", "*/node_modules/*"]
+}

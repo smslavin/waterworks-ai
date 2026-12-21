@@ -13,7 +13,7 @@ This file holds rules. The system map, approval and audit internals, and multi-p
 5. **Review** against `REVIEW.md` before merge.
 6. **Parallel work**: one issue per git worktree (`claude --worktree gh-<n>`), and only when the plans touch different files. Assign each issue before starting so the board shows what is in flight.
 
-Hooks in `.claude/hooks/` enforce some rules: no edits to `chat-ui/static/` or the `mcp-aggregator/server/` submodule, no deleting under `data/`, black on every edited `.py`, and no test edits while `.claude/state/tests-locked` exists. When the same mistake happens twice, add the correction here, or add a test or hook if it must always hold. Keep this file to rules: `tests/test_docs.py` caps it at 14 KB.
+The skills and most hooks come from the `dev-workflow` plugin, which `.claude/settings.json` enables. Install it once per machine: `claude plugin marketplace add smslavin/dev-workflow`, then `claude plugin install dev-workflow@dev-workflow`. Its hooks read `.claude/workflow.json`: no edits to `chat-ui/static/` or the `mcp-aggregator/server/` submodule, black on every edited `.py`, and no test edits while `.claude/state/tests-locked` exists. The repo's own `.claude/hooks/guard-data.sh` blocks deleting under `data/`. When the same mistake happens twice, add the correction here, or add a test or hook if it must always hold. Keep this file to rules: `tests/test_docs.py` caps it at 14 KB.
 
 ## Starting the stack
 
