@@ -4,7 +4,9 @@
 # that hasn't changed.
 #
 # To accept a finding deliberately, add it to osv-scanner.toml at the repo
-# root with a reason: https://google.github.io/osv-scanner/configuration/
+# root with a reason and an ignoreUntil date. The scanner only reads a config
+# beside each lockfile by itself, hence --config below.
+# https://google.github.io/osv-scanner/configuration/
 name: Dependency vulnerabilities
 
 on:
@@ -31,6 +33,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/osv"
           docker run --rm -v "$PWD":/src:ro -v "$RUNNER_TEMP/osv":/out \
             ghcr.io/google/osv-scanner:v2.3.2 scan source --recursive \
+            --config /src/osv-scanner.toml \
             --format markdown --output /out/report.md /src || status=$?
           cat "$RUNNER_TEMP/osv/report.md" >> "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/osv/report.md"
