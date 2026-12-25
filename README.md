@@ -577,6 +577,8 @@ Orchestrator (Sonnet — control tools)
 
 All four specialists run simultaneously via `asyncio.gather()`. Each is scoped to the tool subset relevant to its process area. The orchestrator synthesizes the four findings and, if a clear fault is detected, may propose a control action using the same operator approval flow as single-agent mode.
 
+A follow-up question in the same conversation goes to the orchestrator alone, which reads the live values it needs instead of running all four specialists again.
+
 The UI shows a chip for each specialist. Chips update in real time as events arrive and transition to a color-coded status (Normal / Anomaly Detected / Fault Detected) with a confidence score when each specialist completes.
 
 Multi-agent mode requires a Claude API key. It is incompatible with the Deep Reasoning toggle.

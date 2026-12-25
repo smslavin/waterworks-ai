@@ -56,7 +56,7 @@ so #120's guard makes it decline and leave the status alone.
   - Move `_fetch_process_state()` below the follow-up branch.
 - `chat-ui/verdict.py`: `annotate()` consumes those two events without forwarding them, and
   sends no verdict event while held.
-- `tests/test_follow_ups.py`, `tests/test_approval_flow.py`: below.
+- `tests/test_follow_up_readings.py` (new), `tests/test_follow_ups.py`: below.
 - `CLAUDE.md` (specialist table, follow-up line; it is at 13.8 KB of a 14 KB cap, so trim to
   fit), `docs/ARCHITECTURE.md` (step 5), `README.md` (multi-agent section).
 

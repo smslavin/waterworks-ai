@@ -66,7 +66,7 @@ One aggregator at :8100 (submodule pinned at v3.0.0). Specialist tool isolation 
 | Treatment | Haiku | Clarifier_01, UV_01/02, Chlorine_01, Fluoride_01 | mqtt + influxdb |
 | Distribution | Haiku | HighService_01/02, FinishedWater_01 | mqtt + influxdb |
 | Historian | Haiku | (all, historical) | influxdb + memory (DuckDB) |
-| Cascade (orchestrator) | Sonnet | — | control__* + audit__* |
+| Cascade (orchestrator) | Sonnet | — | control__* + audit__* (follow-ups: + scan, query) |
 
 Specialists run in parallel via `asyncio.gather()`. Always fan out to all 4 — no orchestrator dispatch step. Multi-agent mode is disabled until LadybugDB has a committed topology.
 
@@ -87,7 +87,7 @@ Key observations:
 If the block is missing, `multi_agent_loop.py` makes a cheap follow-up call with assistant prefill `"FINDINGS:\nStatus:"` to force it. Do not remove this fallback.
 
 - **One parser, in the framework** (`fieldworks.agents.verdict`). Never regex verdict text here (gh-25 removed five drifted copies); read the `verdict` event `chat-ui/verdict.py`'s `annotate()` emits on every `/api/chat` stream.
-- **Follow-up turns** (`verdict.is_follow_up`) add `FOLLOW_UP_INSTRUCTION` after the cached system block and may carry no block: the last status stands, and the session records status NULL, never a guess (`tests/test_follow_ups.py`). Never send it to a fanned-out specialist.
+- **Follow-up turns** (`verdict.is_follow_up`) add `FOLLOW_UP_INSTRUCTION` after the cached system block and may carry no block: the last status stands, and the session records status NULL, never a guess (`tests/test_follow_ups.py`). Never send it to a fanned-out specialist. Cascade's needs a live scan that turn (`tests/test_follow_up_readings.py`).
 - Core's prompt builders append the instructions; only our Historian prompt adds `FINDINGS_INSTRUCTION` itself (`tests/test_phase8_chatui.py`: each block exactly once).
 
 ## Approval and auth

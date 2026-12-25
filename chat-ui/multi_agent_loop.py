@@ -8,7 +8,7 @@ import os
 import re
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import AsyncIterator
 
 import anthropic
@@ -20,7 +20,12 @@ import model_params
 import session_store
 from tool_dispatch import TOOL_RESULT_MAX_CHARS, ToolCall
 import verdict
-from claude_loop import _fetch_process_state, running_state_for
+from claude_loop import (
+    _INFLUXDB_BUCKET,
+    _PLANT_TOPIC_ROOT,
+    _fetch_process_state,
+    running_state_for,
+)
 from mcp_client import call_mcp_tool, list_mcp_tools
 from topology import load as _load_topology
 
@@ -241,27 +246,52 @@ Use these when the operator asks about pending reviews, saved insights, or the i
 queue. Do NOT use audit__list_incidents or audit__query_history for this — those query
 diagnostic sessions, not the insight review queue."""
 
-# A follow-up goes to Cascade alone, whose only tools are control__* and
-# audit__*: it cannot see the plant as it is now. In gh-120's live check it
-# answered "is flow still dropping?" from an old audit record during a real
-# fault, and lowered the status.
-_CASCADE_FOLLOW_UP = verdict.FOLLOW_UP_INSTRUCTION + """
-
-── No live readings on this turn ──────────────────────────────────────────────
-You cannot read current values or call the Specialists on a follow-up turn.
-What you know about the plant is the earlier diagnosis in this conversation,
-as of when it was made. audit__* tools return past sessions, never the current
-state, however recent.
-
-So on this turn never say what the plant is doing now, never say a condition
-has cleared, continued or worsened, and never write a FINDINGS or SUMMARY
-block: the last reported status stands. If the question needs current readings
-or a new diagnosis, say in one sentence that you can't check from here and that
-starting a new diagnosis from the panel will. Then answer what you can from the
-earlier diagnosis, giving its time."""
+# A follow-up goes to Cascade alone, so on those turns it reads the plant
+# itself (gh-125). In gh-120's live check, without these, it answered "is flow
+# still dropping?" from an old audit record during a real fault, and lowered
+# the status. Not mqtt__read_tag: it returns a retained value stamped with the
+# time of receipt, so a dead sensor looks current. A scan reports `retain`.
+_SCAN_TOOL = "mqtt__scan"
+_FOLLOW_UP_READ_TOOLS = (_SCAN_TOOL, "influxdb__query")
+FOLLOW_UP_MAX_READS = 4
 
 _topology = _load_topology()
 SPECIALISTS = _build_specialists(_topology)
+
+_CASCADE_FOLLOW_UP = verdict.FOLLOW_UP_INSTRUCTION + f"""
+
+── Reading the plant on this turn ─────────────────────────────────────────────
+The Specialists do not run on a follow-up turn. If the question depends on
+current conditions, read them yourself before answering. Never say a condition
+continues, has cleared or has worsened without a scan on this turn. If the
+question doesn't depend on them, answer without reading anything.
+
+Current values: call mqtt__scan once. Topics are
+{_PLANT_TOPIC_ROOT}/<Type>/<Instance>/<Attribute>, with these instances:
+{", ".join(u for s in SPECIALISTS for u in s["unit_names"])}.
+For one unit, pass
+topic_pattern "{_PLANT_TOPIC_ROOT}/+/<Instance>/#"; for several units or the whole
+plant, pass no arguments. An entry with "retain": true was not published during
+the scan: it is an old value, whatever its timestamp says. Never report it as
+current.
+
+Trends ("still dropping?", "since when?"): call influxdb__query with this,
+changing only the instance and the times:
+  from(bucket: "{_INFLUXDB_BUCKET}")
+    |> range(start: -30m)
+    |> filter(fn: (r) => r._measurement == "wtp_process")
+    |> filter(fn: (r) => r.instance == "<Instance>")
+    |> aggregateWindow(every: 3m, fn: mean, createEmpty: false)
+You need both only when the question is about a trend; call them together. At
+most {FOLLOW_UP_MAX_READS} reading calls are allowed.
+
+audit__* tools return past sessions, never the current state, however recent.
+
+If the scan fails or returns no live entry for what was asked, say in one
+sentence that you can't get live values, and write no FINDINGS or SUMMARY
+block: the last reported status stands. If the operator asks for a new
+diagnosis, make it from these readings."""
+
 _ORCHESTRATOR_SYSTEM = (
     _fw_build_orchestrator_system(_fw_build_specialists(_topology), _topology)
     + _HISTORIAN_MENTION
@@ -593,11 +623,51 @@ async def _run_specialist(
     await queue.put(None)  # sentinel — this specialist is done
 
 
+class _LiveReads:
+    """Cascade's reading calls on a follow-up turn: caps them, and notes
+    whether a scan returned a value the plant published while it watched.
+
+    Wraps call_mcp_tool for ToolCall, so everything else (control and audit
+    calls) passes straight through and the cap can't interrupt an approval.
+    """
+
+    def __init__(self):
+        self.live = False
+        self._reads = 0
+
+    async def call(self, name: str, args: dict) -> str:
+        if name not in _FOLLOW_UP_READ_TOOLS:
+            return await call_mcp_tool(name, args)
+        if self._reads >= FOLLOW_UP_MAX_READS:
+            return (
+                f"Error: the limit of {FOLLOW_UP_MAX_READS} reading calls for this "
+                "question is reached. Answer from what you have already read."
+            )
+        self._reads += 1
+        result = await call_mcp_tool(name, args)
+        if name == _SCAN_TOOL and _has_live_value(result):
+            self.live = True
+        return result
+
+
+def _has_live_value(scan: str) -> bool:
+    """Whether a scan result holds a process value that isn't the broker's
+    retained copy. Topics under <root>/Events/ are notices, not values."""
+    try:
+        return any(
+            e["retain"] is False and "/Events/" not in e["topic"]
+            for e in json.loads(scan)["entries"]
+        )
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 @dataclass
 class _CascadeRun:
     """What one Cascade turn produced, filled in by _cascade_rounds."""
 
     text: str = ""
+    tool_calls: list[tuple[str, dict]] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
     cache_creation_input_tokens: int = 0
@@ -621,17 +691,28 @@ async def _cascade_rounds(
     session_id: str,
     run: _CascadeRun,
     *,
-    follow_up: bool = False,
+    reads: _LiveReads | None = None,
 ) -> AsyncIterator[str]:
     """Run Cascade's model/tool rounds until it ends its turn.
 
     Shared by the synthesis after specialist fan-out and the follow-up path,
     which used to carry separate copies (gh-24). Tool calls go through
     tool_dispatch.ToolCall, which owns the approval intercept.
+
+    `reads` is set on a follow-up turn: Cascade gets the reading tools and the
+    follow-up instruction.
     """
-    api_tools = cache_tools(_filter_tools(all_tools, _ORCHESTRATOR_TOOL_PREFIXES))
+    tools = _filter_tools(all_tools, _ORCHESTRATOR_TOOL_PREFIXES)
+    if reads:
+        # By full name: a prefix would let in the rest of mqtt__/influxdb__.
+        tools += [
+            t
+            for t in _filter_tools(all_tools, _FOLLOW_UP_READ_TOOLS)
+            if t["name"] in _FOLLOW_UP_READ_TOOLS
+        ]
+    api_tools = cache_tools(tools)
     system = cache_system(_ORCHESTRATOR_SYSTEM)
-    if follow_up:
+    if reads:
         # After the cached block, so the cached prefix stays the same.
         system.append({"type": "text", "text": _CASCADE_FOLLOW_UP})
     while True:
@@ -674,11 +755,12 @@ async def _cascade_rounds(
         tool_results = []
         for block in tool_uses:
             run.tool_call_count += 1
+            run.tool_calls.append((block.name, dict(block.input)))
             call = ToolCall(
                 block.name,
                 dict(block.input),
                 session_id=session_id,
-                call_tool=call_mcp_tool,
+                call_tool=reads.call if reads else call_mcp_tool,
                 action_timeout=_ACTION_TIMEOUT,
                 audit_fields={"specialist": "orchestrator"},
             )
@@ -732,8 +814,14 @@ async def _run_cascade_only(
     start_ts: float,
     cascade_id: str | None,
 ) -> AsyncIterator[str]:
-    """Run Cascade alone on a follow-up question, without specialist fan-out."""
+    """Run Cascade alone on a follow-up question, without specialist fan-out.
+
+    A verdict counts only once a scan on this turn has returned a live value.
+    Until then annotate() holds it back from the panel, and the session records
+    no status (gh-125).
+    """
     yield json.dumps({"type": "synthesis_start"})
+    yield json.dumps({"type": verdict.HOLD})
 
     # Full conversation history — Cascade sees all prior turns and the new message
     conv = [
@@ -742,11 +830,16 @@ async def _run_cascade_only(
         if m["role"] in ("user", "assistant")
     ]
     run = _CascadeRun()
+    reads = _LiveReads()
+    held = True
     try:
         async for chunk in _cascade_rounds(
-            conv, all_tools, client, session_id, run, follow_up=True
+            conv, all_tools, client, session_id, run, reads=reads
         ):
             yield chunk
+            if held and reads.live:
+                held = False
+                yield json.dumps({"type": verdict.RELEASE})
     except Exception as exc:
         logger.exception("Cascade-only stream error: %s", exc)
         yield json.dumps({"type": "error", "error": model_params.error_text(exc)})
@@ -759,10 +852,13 @@ async def _run_cascade_only(
         started=start_ts,
     )
     status, confidence = session_store.follow_up_status(run.text)
+    if status and held:
+        logger.warning("Follow-up verdict %r ignored: no live reading", status)
+        status = confidence = None
     session_store.log_session_summary(
         session_id=session_id,
         user_question=user_message,
-        equipment=[],
+        equipment=session_store.extract_equipment(run.tool_calls),
         diagnosis=run.text,
         status=status,
         confidence=confidence,
@@ -804,8 +900,6 @@ async def run_multi_agent(
     client = anthropic.AsyncAnthropic(api_key=api_key)
     all_tools = await list_mcp_tools()
 
-    await _fetch_process_state()  # warm the cache and populate _unit_running before fan-out
-
     # ── Follow-up detection: skip specialist fan-out, route straight to Cascade ──
     if verdict.is_follow_up(messages) and include_orchestrator:
         async for chunk in _run_cascade_only(
@@ -813,6 +907,8 @@ async def run_multi_agent(
         ):
             yield chunk
         return
+
+    await _fetch_process_state()  # warm the cache and populate _unit_running before fan-out
 
     # ── Scope specialists (reactive uses one; interactive uses all) ────────────
     if scope_instance_id:

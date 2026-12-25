@@ -24,6 +24,11 @@ from fieldworks.agents.verdict import (  # noqa: F401 — re-exported
     parse,
 )
 
+# Stream events from a loop to annotate(), never forwarded. Between them a
+# verdict in the text is not reported: the turn has no live reading behind it.
+HOLD = "verdict_hold"
+RELEASE = "verdict_release"
+
 
 def is_follow_up(messages: list[dict]) -> bool:
     """Whether the last message continues a conversation the agent has already
@@ -58,8 +63,11 @@ async def annotate(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
     (fieldworks-core#52). So at "done" the final parse is sent again when it
     is a fuller version of the same block (gh-112). A different, later block
     never replaces the first. Readers keep the latest verdict event.
+
+    After a HOLD event no verdict goes out until RELEASE (gh-125).
     """
     text = ""
+    held = False
     after_tool_call = False
     sent: dict | None = None
     async for chunk in chunks:
@@ -69,7 +77,10 @@ async def annotate(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
             yield chunk
             continue
         kind = event.get("type") if isinstance(event, dict) else None
-        if kind == "done":
+        if kind in (HOLD, RELEASE):
+            held = kind == HOLD
+            continue
+        if kind == "done" and not held:
             verdict = parse(text, final=True)
             if verdict is not None and _supersedes(verdict, sent):
                 sent = verdict
@@ -80,7 +91,7 @@ async def annotate(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
         elif kind == "text":
             text += ("\n\n" if after_tool_call else "") + event.get("text", "")
             after_tool_call = False
-            if sent is None:
+            if sent is None and not held:
                 verdict = parse(text, final=False)
                 if verdict is not None:
                     sent = verdict
