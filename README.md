@@ -450,7 +450,7 @@ Setpoint changes use a first-order lag rather than an instantaneous clamp. Each 
 
 ## Demo sequence
 
-The UI is a plant topology graph — no chat input. Diagnosis is triggered by clicking on the graph: a **node** (individual equipment), an **area label** (process area), or the **plant name** in the status bar breadcrumb (whole plant). Each click opens a floating panel that fires the diagnostic query automatically. Follow-up questions go in the panel's footer input.
+The UI is a plant topology graph — no chat input. Diagnosis is triggered by clicking on the graph: a **node** (individual equipment), an **area label** (process area), or the **plant name** in the status bar breadcrumb (whole plant). Each click opens a floating panel that fires the diagnostic query automatically. Follow-up questions go in the panel's footer input. Coming back to a node, area or breadcrumb level shows its earlier conversation until the page reloads; a new or more severe alarm there, or the panel's **Diagnose again** button, starts a fresh one.
 
 ### Basic diagnostic demo
 

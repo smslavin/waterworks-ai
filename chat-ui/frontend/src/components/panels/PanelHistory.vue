@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
-import type { PanelTurn } from '@/composables/usePanelStream'
+import type { PanelTurn } from '@/stores/chat'
 import { analysisOf, statusKeyOf } from '@/composables/useVerdict'
 import { renderInline, renderText } from '@/utils/renderText'
 import { hiddenPointCount, visiblePoints } from '@/utils/points'
@@ -30,7 +30,9 @@ function showAllPoints(i: number) {
   allPoints.value = new Set(allPoints.value).add(i)
 }
 
-// Keyed by position, so neither may carry over to the next conversation.
+// Keyed by position, so neither may carry over to the next conversation. (A
+// new target remounts this component; this covers a fresh diagnosis of the
+// same one.)
 watch(() => props.turns.length, (n, prev) => {
   if (n < prev) {
     collapsed.value = new Set()
@@ -38,7 +40,7 @@ watch(() => props.turns.length, (n, prev) => {
   }
 })
 
-// When a follow-up goes out, move only the panel's own scroll area, never
+// When a follow-up goes out, or a kept conversation opens, move only the panel's own scroll area, never
 // scrollIntoView: that also scrolls ancestors (the topology canvas, the
 // page). The question lands 40% down, with the previous turn's end above it
 // and room below for the answer as it streams.
@@ -52,7 +54,7 @@ watch(() => props.currentQuestion, async (q) => {
   if (!el || !scroller) return
   const offset = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top
   scroller.scrollTop = Math.max(0, scroller.scrollTop + offset - scroller.clientHeight * QUESTION_AT)
-})
+}, { immediate: true })
 </script>
 
 <template>
