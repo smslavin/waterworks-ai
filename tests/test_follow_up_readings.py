@@ -211,6 +211,19 @@ def test_a_follow_up_does_not_wait_for_the_specialists_running_state(monkeypatch
     assert fetches == [1]
 
 
+def test_cascade_knows_what_normal_looks_like(monkeypatch):
+    """Without ranges it saw a running pump at zero flow in gh-125's live check
+    and left the status alone."""
+    _, model, _ = _run(monkeypatch, ["Fine."])
+    prompt = model.requests[-1]["system"][1]["text"]
+    topology = multi_agent_loop._topology
+    for unit in topology.equipment_instances:
+        assert unit.name in prompt
+    assert "Flow: normal 200–450 L/min" in prompt
+    assert "Running: normally true" in prompt
+    assert topology.equipment_types[0].fault_modes[0].description in prompt
+
+
 # ── a verdict needs a live reading ─────────────────────────────────────────
 
 

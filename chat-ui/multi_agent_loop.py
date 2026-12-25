@@ -258,6 +258,26 @@ FOLLOW_UP_MAX_READS = 4
 _topology = _load_topology()
 SPECIALISTS = _build_specialists(_topology)
 
+
+def _equipment_reference(topology) -> str:
+    """Instances, normal ranges and fault modes per equipment type. The
+    Specialists' prompts carry these; Cascade's doesn't."""
+    lines = []
+    for type_ in topology.equipment_types:
+        units = [i.name for i in topology.equipment_instances if i.type_id == type_.id]
+        if not units:
+            continue
+        lines.append(f"{type_.name}: {', '.join(units)}")
+        for a in type_.attributes:
+            if a.normal_range:
+                r = a.normal_range
+                lines.append(f"  {a.name}: normal {r.min:g}–{r.max:g} {a.units}")
+            elif a.normal_state is not None:
+                lines.append(f"  {a.name}: normally {str(a.normal_state).lower()}")
+        lines += [f"  Fault [{f.severity}]: {f.description}" for f in type_.fault_modes]
+    return "\n".join(lines)
+
+
 _CASCADE_FOLLOW_UP = verdict.FOLLOW_UP_INSTRUCTION + f"""
 
 ── Reading the plant on this turn ─────────────────────────────────────────────
@@ -267,9 +287,7 @@ continues, has cleared or has worsened without a scan on this turn. If the
 question doesn't depend on them, answer without reading anything.
 
 Current values: call mqtt__scan once. Topics are
-{_PLANT_TOPIC_ROOT}/<Type>/<Instance>/<Attribute>, with these instances:
-{", ".join(u for s in SPECIALISTS for u in s["unit_names"])}.
-For one unit, pass
+{_PLANT_TOPIC_ROOT}/<Type>/<Instance>/<Attribute>. For one unit, pass
 topic_pattern "{_PLANT_TOPIC_ROOT}/+/<Instance>/#"; for several units or the whole
 plant, pass no arguments. An entry with "retain": true was not published during
 the scan: it is an old value, whatever its timestamp says. Never report it as
@@ -282,8 +300,20 @@ changing only the instance and the times:
     |> filter(fn: (r) => r._measurement == "wtp_process")
     |> filter(fn: (r) => r.instance == "<Instance>")
     |> aggregateWindow(every: 3m, fn: mean, createEmpty: false)
-You need both only when the question is about a trend; call them together. At
-most {FOLLOW_UP_MAX_READS} reading calls are allowed.
+The newest average covers an unfinished window and lags the plant, so where it
+differs from the scan, the scan is right. You need both only when the question
+is about a trend; call them together. At most {FOLLOW_UP_MAX_READS} reading calls are allowed.
+
+Your earlier answers used readings taken at the time, which you no longer see.
+They were real: a different value now means the plant changed.
+
+Status: before you answer, judge the scan against the reference below as if for
+a new diagnosis, and compare the result with the status last reported. If it
+differs, better or worse, write the block. One live scan is enough: do not wait
+for a second to confirm it, and put any doubt in Confidence. A unit that reports
+running but isn't doing its job (a pump with almost no flow) is Fault Detected.
+
+{_equipment_reference(_topology)}
 
 audit__* tools return past sessions, never the current state, however recent.
 
@@ -713,8 +743,8 @@ async def _cascade_rounds(
     api_tools = cache_tools(tools)
     system = cache_system(_ORCHESTRATOR_SYSTEM)
     if reads:
-        # After the cached block, so the cached prefix stays the same.
-        system.append({"type": "text", "text": _CASCADE_FOLLOW_UP})
+        # A second cached block: the text is the same on every follow-up.
+        system += cache_system(_CASCADE_FOLLOW_UP)
     while True:
         kwargs: dict = dict(
             model=ORCHESTRATOR_MODEL,

@@ -1,6 +1,6 @@
 # Plan: Give multi-agent follow-ups live readings
 
-Issue: #125 · Status: accepted · Accepted: 2026-12-25
+Issue: #125 · Status: done · Accepted: 2026-12-25
 
 ## Intent
 A multi-agent follow-up such as "is flow still dropping?" is answered from values read on
@@ -123,4 +123,21 @@ None for this change. Possible fieldworks-adapters issue: `read_tag` should repo
 - `scripts/verify.sh` ends with `VERIFY OK`.
 
 ## Changes during build
-(Empty when the plan is written. Add a line when implementation departs from the plan.)
+- **The first live run read the plant correctly but left the status alone.** With flow at 0 on a
+  running pump, Cascade called one scan too little to act on. It had no normal ranges to judge
+  against (only specialists' prompts carry them), and called its previous answer wrong because it
+  no longer saw those readings. The prompt now includes ranges and fault modes from topology.yaml,
+  says one live scan is enough, and says earlier readings were real. The simulated check had
+  missed this by stating the range in its earlier diagnosis; that exchange is now one of its cases.
+- **The follow-up block is cached as well.** With the reference it is long, and it never changes.
+  A follow-up that reads nothing now reads 6,145 cached tokens, against 3,791 before.
+- History averages are 3 minutes, not 2: four attributes would have come close to the 8,000 cap.
+- New tests are in `tests/test_follow_up_readings.py`. `test_approval_flow.py` needed no change.
+- The general-question case became two ("what does suction starvation mean?", "what usually causes
+  a pump to cavitate?"). "What does suction pressure tell you?" can mean the current reading, and
+  Cascade scanned for it.
+- Model check: 33 of 33 (11 cases, 3 runs each), before the block was cached.
+- Live, on scratch copies of the databases: Anomaly, then Fault Detected 45 s into suction
+  starvation, then Normal after clearing it. A whole-plant scan was 5,495 characters. With the
+  simulator stopped, every value came back retained but stamped with the current time; Cascade
+  declined, and the session recorded NULL. Follow-ups that read took 8 to 17 s.

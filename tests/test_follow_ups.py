@@ -154,7 +154,9 @@ def test_the_cached_block_is_the_same_on_both(monkeypatch, mode):
     first = _run(monkeypatch, mode, FIRST, FINDINGS).systems[-1]
     later = _run(monkeypatch, mode, FOLLOW_UP).systems[-1]
     assert later[0] == first[0]
-    assert "cache_control" in later[0] and "cache_control" not in later[1]
+    assert "cache_control" in later[0]
+    # Cascade's follow-up block is long and never changes, so it is cached too.
+    assert ("cache_control" in later[1]) == (mode == "multi")
 
 
 def test_a_follow_ups_verdict_is_recorded(monkeypatch):
