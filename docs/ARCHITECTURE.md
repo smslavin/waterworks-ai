@@ -249,6 +249,13 @@ middle even if the editor re-chained the file. Deletions off the *end* of a
 file aren't detectable this way, since nothing references what's missing;
 that needs an external anchor and is out of scope.
 
+`log()` rotates by itself once the file reaches `AUDIT_MAX_BYTES` (default
+50 MB; `0` turns it off). The new file's `log_rotated` record names its
+`trigger`: `size`, or `operator` for the clear button. `/api/audit` and the
+audit page show the last 500 records and continue into the archive after a
+size rotation, but not after an operator's clear. "Download JSONL" is the
+live file only; archives stay beside it, and nothing deletes them.
+
 **`action_events`** (per-action compliance rows in `metrics.db`) has parity
 between the proposal and every later state:
 

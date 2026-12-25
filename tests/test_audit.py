@@ -159,3 +159,164 @@ def test_rotation_does_not_let_new_log_pass_as_a_fresh_complete_history(
 
     entries = mod.read_log()
     assert entries[0]["prev"] != ""
+
+
+# ── Size rotation and tail reads (gh-114) ─────────────────────────────────────
+
+
+def _with_limit(monkeypatch, log_path, max_bytes, key=VALID_KEY):
+    monkeypatch.setenv("AUDIT_MAX_BYTES", str(max_bytes))
+    return _reload_audit(monkeypatch, log_path, key=key)
+
+
+def _files_in_order(log_path):
+    """Every file of the log, oldest first, following each archived link."""
+    files = [log_path]
+    while True:
+        line = files[0].read_text().splitlines()[0]
+        first = audit._decode_entry(line)
+        if first["event"] != "log_rotated":
+            return files
+        files.insert(0, Path(first["archived"]))
+
+
+@pytest.mark.parametrize("key", [VALID_KEY, None])
+def test_rotates_at_the_size_limit_and_the_chain_verifies(monkeypatch, log_path, key):
+    mod = _with_limit(monkeypatch, log_path, 2_000, key)
+    # Several rotations land in the same second, so this also covers archive
+    # names colliding.
+    for i in range(60):
+        mod.log("tool_call", n=i)
+
+    files = _files_in_order(log_path)
+    assert len(files) > 3
+    raw_key = base64.b64decode(key) if key else None
+    for prev, current in zip([None, *files], files):
+        assert audit_verify.verify(
+            str(current), raw_key, prev_file=str(prev) if prev else None
+        )
+    records = [
+        mod._decode_entry(line) for f in files for line in f.read_text().splitlines()
+    ]
+    assert [r["n"] for r in records if r["event"] == "tool_call"] == list(range(60))
+    assert {r["trigger"] for r in records if r["event"] == "log_rotated"} == {"size"}
+
+
+def test_zero_turns_size_rotation_off(monkeypatch, log_path):
+    mod = _with_limit(monkeypatch, log_path, 0)
+    for i in range(50):
+        mod.log("tool_call", n=i)
+    assert list(log_path.parent.iterdir()) == [log_path]
+
+
+@pytest.mark.parametrize("bad", ["50MB", "-1", "1.5"])
+def test_invalid_size_limit_raises(monkeypatch, log_path, bad):
+    with pytest.raises(RuntimeError, match="AUDIT_MAX_BYTES"):
+        _with_limit(monkeypatch, log_path, bad)
+
+
+def test_read_log_continues_past_a_size_rotation(monkeypatch, log_path):
+    mod = _with_limit(monkeypatch, log_path, 2_000)
+    for i in range(60):
+        mod.log("tool_call", n=i)
+    entries = mod.read_log(limit=40)
+    assert len(entries) == 40
+    seen = [e["n"] for e in entries if e["event"] == "tool_call"]
+    assert seen == list(range(60 - len(seen), 60))
+
+
+def test_read_log_stops_at_an_operators_clear(monkeypatch, log_path):
+    mod = _reload_audit(monkeypatch, log_path, key=VALID_KEY)
+    mod.log("tool_call", tool="before")
+    mod.rotate_log()
+    mod.log("tool_call", tool="after")
+    entries = mod.read_log()
+    assert [e["event"] for e in entries] == ["log_rotated", "tool_call"]
+    assert entries[0]["trigger"] == "operator"
+
+
+def test_failed_rotation_still_writes_the_record(monkeypatch, log_path):
+    mod = _with_limit(monkeypatch, log_path, 300)
+
+    def refuse(self, target):
+        raise PermissionError("read-only directory")
+
+    monkeypatch.setattr(Path, "rename", refuse)
+    with pytest.warns(UserWarning, match="rotation failed"):
+        for i in range(5):
+            mod.log("tool_call", n=i)
+    assert [e["n"] for e in mod.read_log() if e["event"] == "tool_call"] == [
+        0,
+        1,
+        2,
+        3,
+        4,
+    ]
+    assert audit_verify.verify(str(log_path), base64.b64decode(VALID_KEY))
+
+
+def test_restart_recovers_seq_and_chain_from_the_tail(monkeypatch, log_path):
+    mod = _reload_audit(monkeypatch, log_path, key=VALID_KEY)
+    for i in range(20):
+        mod.log("tool_result", result="x" * 10_000)
+    mod = _reload_audit(monkeypatch, log_path, key=VALID_KEY)
+    assert mod.read_log()[-1]["seq"] == 22
+    assert audit_verify.verify(str(log_path), base64.b64decode(VALID_KEY))
+
+
+def test_tail_read_is_bounded_on_a_large_file(monkeypatch, log_path):
+    mod = _reload_audit(monkeypatch, log_path, key=VALID_KEY)
+    line = b"x" * 999 + b"\n"
+    log_path.write_bytes(line * 20_000)
+
+    read = 0
+    real_open = open
+
+    def counting_open(*args, **kwargs):
+        f = real_open(*args, **kwargs)
+        inner = f.read
+
+        class Counting:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                f.close()
+
+            def seek(self, *a):
+                return f.seek(*a)
+
+            def read(self, *a):
+                nonlocal read
+                data = inner(*a)
+                read += len(data)
+                return data
+
+        return Counting()
+
+    monkeypatch.setattr(mod, "open", counting_open, raising=False)
+    assert len(mod._tail_lines(log_path, 1)) == 1
+    assert read <= mod._TAIL_BLOCK
+    read = 0
+    assert len(mod._tail_lines(log_path, 500)) == 500
+    assert read <= 500 * 1000 + 2 * mod._TAIL_BLOCK
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3, 4, 10])
+@pytest.mark.parametrize("block", [1, 3, 7, 64, 100_000])
+def test_tail_lines_match_a_full_read(monkeypatch, tmp_path, limit, block):
+    """Lines longer than a block, characters split across blocks, blank
+    lines, and a missing final newline."""
+    mod = _reload_audit(monkeypatch, tmp_path / "audit.jsonl", key=VALID_KEY)
+    monkeypatch.setattr(mod, "_TAIL_BLOCK", block)
+    for text in (
+        "",
+        "\n\n",
+        "one",
+        "é→é\n\nlong " + "ü" * 90 + "\n\nlast\n",
+        "a\nb\nc",
+    ):
+        path = tmp_path / "lines"
+        path.write_text(text, encoding="utf-8")
+        expected = [l.strip() for l in text.split("\n") if l.strip()][-limit:]
+        assert mod._tail_lines(path, limit) == expected

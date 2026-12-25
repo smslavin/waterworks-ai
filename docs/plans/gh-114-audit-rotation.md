@@ -1,6 +1,6 @@
 # Plan: Rotate the audit log automatically and read only its tail
 
-Issue: #114 · Status: accepted · Accepted: 2026-12-25
+Issue: #114 · Status: done · Accepted: 2026-12-25
 
 ## Intent
 `audit.jsonl` grows until someone clicks clear, and the whole file is read at import and on
@@ -71,3 +71,4 @@ results in conversation history and keeps the full text in the audit record.
 - `scripts/verify.sh` ends with `VERIFY OK`.
 
 ## Changes during build
+- Measured on a scratch copy of the 255 MB log: import 0.23 s to 0.01 s (including the rotation), `read_log()` 0.13 s to 0.005 s, peak memory 436 MB to 29 MB.
