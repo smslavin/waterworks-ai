@@ -1,6 +1,6 @@
 # Plan: Treat old readings as old, not current
 
-Issue: #128 · Status: accepted · Accepted: 2026-12-25
+Issue: #128 · Status: done · Accepted: 2026-12-25
 
 ## Intent
 mqtt-mcp 1.0.8 marks a value `uncertain` when the broker has only an old retained copy, but nothing
@@ -98,4 +98,17 @@ a status on it.
 - `scripts/verify.sh` ends with `VERIFY OK`.
 
 ## Changes during build
-(Empty when the plan is written. Add a line when implementation departs from the plan.)
+- **A live value can be `uncertain`.** The spec also uses it for a live value outside its engineering
+  range, so a scan entry with `retain: false` is used and called doubtful. Only `retain: true`, or an
+  `uncertain` `read_tag` result, is old.
+- **The host names the silent units.** With the rule only in the system prompt, the specialist model
+  (Haiku) still reported a fault or too much confidence for most dead pumps. `_OldReadings` adds a
+  note after a specialist's tool results and in the fallback that rebuilds a missing FINDINGS block.
+  Raw tool results, the UI and the audit log don't change.
+- **Cascade gets a note too, and the session record follows its status.** In the live check the
+  Historian reported the pump's past fault, and both the summary and the saved record took it as
+  current.
+- **Unit names are matched with their type.** The live check called FinishedWater_01 silent because a
+  leftover `Tank/FinishedWater_01` topic hid the live `StorageTank/FinishedWater_01` one.
+- **The live check's last step gave Anomaly Detected, not Normal.** With the pump back, both modes used
+  its live readings, and also reported the flow collapse from minutes earlier.
