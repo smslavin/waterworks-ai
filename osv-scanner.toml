@@ -1,0 +1,7 @@
+# Findings accepted on purpose, each with a reason and an end date. After
+# ignoreUntil the scan fails on it again.
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-01-31
+reason = "Pillow 13.0.0 (memory-mcp, through fastembed): no fixed release yet, 13.1.0 is due 2027-01-02. Needs an ImageMath divide on an untrusted image; neither fastembed nor fieldworks-core uses ImageMath."
