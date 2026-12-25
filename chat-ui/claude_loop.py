@@ -21,6 +21,8 @@ import verdict
 from mcp_client import call_mcp_tool, list_mcp_tools
 from topology import load as _load_topology
 
+from fieldworks.agents import OLD_READINGS_INSTRUCTION
+
 logger = logging.getLogger(__name__)
 
 MAX_HISTORY_MESSAGES = 20  # ~10 conversation turns
@@ -40,6 +42,7 @@ _PROCESS_STATE_TTL = 60.0
 # Populated by _fetch_process_state; keyed by unit name. None: the unit has a
 # Running signal, but no live reading of it.
 _unit_running: dict[str, bool | None] = {}
+_warned_adapter_is_old = False
 
 _topo = _load_topology()
 _TYPE_ORDER = [et.name for et in _topo.equipment_types]
@@ -96,6 +99,21 @@ async def _fetch_fault_history() -> str:
         return ""
 
 
+def _warn_if_adapter_is_old(entries: list[dict]) -> None:
+    """mqtt-mcp before 1.1.0 doesn't say which values are old (gh-130). Units
+    then show "No live reading", and before 1.0.8 an agent can take an old
+    value as current."""
+    global _warned_adapter_is_old
+    if _warned_adapter_is_old or not any("stale" not in e for e in entries):
+        return
+    _warned_adapter_is_old = True
+    logger.warning(
+        "mqtt-mcp doesn't report `stale`, so live and old readings can't be told "
+        "apart. Install 1.1.0 or later (cargo install mqtt-mcp), then restart the "
+        "aggregator."
+    )
+
+
 def _parse_scan_entries(raw: str) -> dict[str, dict[str, list[str]]]:
     """Parse mqtt__scan's {"entries": [{"topic": ..., "last_value": ...}]} into
     {type: {running: [...], stopped: [...]}}. Topic paths are
@@ -108,6 +126,7 @@ def _parse_scan_entries(raw: str) -> dict[str, dict[str, list[str]]]:
         entries = json.loads(raw).get("entries", [])
     except Exception:
         return units
+    _warn_if_adapter_is_old(entries)
 
     for entry in entries:
         topic = entry.get("topic", "")
@@ -119,9 +138,8 @@ def _parse_scan_entries(raw: str) -> dict[str, dict[str, list[str]]]:
             continue
         if type_ not in units:
             units[type_] = {"running": [], "stopped": []}
-        # Not `quality == "good"`: a live value can be uncertain too, and
-        # mqtt-mcp before 1.0.8 calls a retained one good.
-        if entry.get("retain") or entry.get("quality") == "bad":
+        # Not `quality == "good"`: a live value can be uncertain too.
+        if entry.get("stale") is not False or entry.get("quality") == "bad":
             bucket = "unknown"
         else:
             bucket = "running" if entry.get("last_value") else "stopped"
@@ -216,7 +234,7 @@ def build_system_prompt(process_units: str, alarm_history: str) -> str:
         findings_instruction=verdict.FINDINGS_INSTRUCTION,
         summary_instruction=verdict.SUMMARY_INSTRUCTION,
         mqtt_topic_root=_PLANT_TOPIC_ROOT,
-        reading_quality=READING_QUALITY,
+        old_readings=OLD_READINGS_INSTRUCTION,
     )
 
 
@@ -225,35 +243,6 @@ CLAUDE_MODELS = [
     "claude-opus-5-5",
     "claude-haiku-4-5",
 ]
-
-DATA_STOPPED = """InfluxDB holds only values the plant published. If the newest InfluxDB point for
-a signal is more than a few minutes old, its data stopped then: say when. The
-points before that show the past. They don't show or confirm the present state."""
-
-# What `quality` and `retain` mean to an agent that reads MQTT (gh-128). A scan
-# reports both; read_tag reports only quality.
-READING_QUALITY = f"""── Old readings: check this before you choose a Status ────────────────────────
-A scan entry with "retain": true is an old value: the last one published, maybe
-days ago. So is a read_tag result with quality "uncertain". The timestamp is
-when it was received, not when it was measured. Never report an old value as
-current. A scan entry with "retain": false is live even if its quality is
-"uncertain": use it, and say it is doubtful. Never use a reading whose quality
-is "bad".
-
-{DATA_STOPPED}
-
-Before you choose a Status for a unit, sort its signals into live and old:
-- No signal is live: its present state is unknown and its data is missing.
-  Status is Anomaly Detected and Confidence is 0.3 or lower, whatever the old
-  values were. Healthy old values don't make it Normal. Old values that match a
-  fault mode don't make it Fault Detected and don't raise Confidence: the fault
-  may be long gone. The first observation says there is no live reading, and
-  since when if InfluxDB shows it. Give the last values as history only.
-- Some signals are live: judge the unit on those alone. An old signal is
-  missing evidence, not a symptom, so don't match it to a fault mode. Name it
-  as having no live reading, and lower Confidence.
-If you cover several units, a live fault on one still sets the overall Status
-and Confidence."""
 
 _SYSTEM_PROMPT_BASE = """You are a process diagnostics assistant for a water treatment plant (WTP).
 
@@ -297,7 +286,7 @@ queries, and is intentionally expensive.
 Always cite specific values and timestamps (e.g. "Flow is 12.4 L/min at 14:32:05").
 Do not assert a value without first reading it from a tool.
 
-{reading_quality}
+{old_readings}
 
 ── Control actions ────────────────────────────────────────────────────────────
 You can propose and execute process control changes using control tools:

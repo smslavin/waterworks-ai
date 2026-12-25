@@ -121,18 +121,19 @@ model-provider dependency. The orchestrator writes its own audit log,
    those turns it also gets `mqtt__scan` and `influxdb__query`, capped at
    `FOLLOW_UP_MAX_READS` (4) calls. A verdict in the answer reaches the panel
    and the session record only if a scan on that turn returned a value the
-   plant had just published (`retain: false`). Otherwise `verdict.annotate()`
+   plant had just published (`stale: false`). Otherwise `verdict.annotate()`
    holds it back and the last status stands.
    **Old readings.** A broker keeps the last message on every topic, so a dead
-   sensor still has a value. Scans mark that copy `retain: true` and, from
-   mqtt-mcp 1.0.8, `quality: uncertain`. `READING_QUALITY` (`claude_loop.py`)
-   tells agents never to call it current or base a status on it: a unit with no
-   live reading is `Anomaly Detected` with Confidence 0.3 or lower. The specialist
-   model doesn't follow that reliably from the system prompt alone, so
-   `_OldReadings` (`multi_agent_loop.py`) also names the affected units beside
+   sensor still has a value. mqtt-mcp marks that copy `stale: true`, and spec
+   Part III says what agents do with it: never call it current or base a status
+   on it. A unit with no live reading is `Anomaly Detected` with Confidence 0.3
+   or lower. The rule and the notes come from fieldworks-core: its prompts carry
+   the rule, and one `LiveSignals` per question names the affected units beside
    each specialist's tool results and in Cascade's input. The session record
-   then takes Cascade's status, not the worst finding. The bridge skips retained
-   messages, because InfluxDB would stamp them with the time they arrived.
+   then takes Cascade's status, not the worst finding. `LiveSignals` matches
+   topics to `tag_bindings` exactly, so `topology.load()` puts this plant's
+   `PLANT_TOPIC_ROOT` in them. The bridge skips retained messages, because
+   InfluxDB would stamp them with the time they arrived.
 6. **If Cascade proposes a control action** (`control__propose_action`), the
    backend intercepts the call before it reaches the aggregator, streams an
    `action_proposed` event to the frontend, and blocks on a `Future`

@@ -16,7 +16,7 @@ dependencies = [
     "influxdb-client>=1.43.0",
     "pyyaml",
     "paho-mqtt>=2.0",
-    "fieldworks-core[memory,trust]>=1.9.0",
+    "fieldworks-core[memory,trust]>=1.10.0",
 ]
 
 [tool.uv]

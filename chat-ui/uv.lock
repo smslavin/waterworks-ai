@@ -469,7 +469,7 @@ dependencies = [
 requires-dist = [
     { name = "anthropic", specifier = ">=0.40.0" },
     { name = "cryptography", specifier = ">=41.0" },
-    { name = "fieldworks-core", extras = ["memory", "trust"], specifier = ">=1.9.0" },
+    { name = "fieldworks-core", extras = ["memory", "trust"], specifier = ">=1.10.0" },
     { name = "httpx" },
     { name = "influxdb-client", specifier = ">=1.43.0" },
     { name = "mcp", specifier = ">=2.0" },
@@ -582,15 +582,15 @@ wheels = [
 
 [[package]]
 name = "fieldworks-core"
-version = "1.9.0"
+version = "1.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/97/e2/5cfe7bb0100a92f0a32c86bc214077a366805ff441b08d11ed98e37668ed/fieldworks_core-1.9.0.tar.gz", hash = "sha256:0048ab2536106da195bd3f00545047a200c81af5623415e7437d94cd1777b797", size = 107615, upload-time = "2026-12-25T15:49:37.24Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c5/6e/41bd18228785eada5bef75aa0318738358a997baa62769d6856eaed9cfb6/fieldworks_core-1.10.0.tar.gz", hash = "sha256:b9b09e27c9e854827138837c9c697046b8a3eaee7de5c162ac9feb68dd49c96f", size = 113643, upload-time = "2026-12-25T21:08:17.72Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2c/41/c01a564e5e014b44fc758194696785b06d319e5d7d7f7ff407272a827a43/fieldworks_core-1.9.0-py3-none-any.whl", hash = "sha256:6e1dd19547f9251a7f98f2a4ba83a2ecf6610246b6f4b1e254c7c4b51081b3e7", size = 87520, upload-time = "2026-12-25T15:49:35.822Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/fd/f1b63a2ec7c66646ca96767a8f66dab893b2068b07f2f9583f9f6b21d96b/fieldworks_core-1.10.0-py3-none-any.whl", hash = "sha256:5ebe03694e979881846232152bad6d46ca1c31cc2d704a640968698ad3a84f57", size = 91758, upload-time = "2026-12-25T21:08:16.606Z" },
 ]
 
 [package.optional-dependencies]
