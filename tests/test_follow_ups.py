@@ -129,11 +129,10 @@ def test_a_follow_up_ends_its_system_prompt_with_the_instruction(monkeypatch, mo
     assert verdict.FOLLOW_UP_INSTRUCTION in _text(system)
 
 
-def test_only_cascade_is_told_it_has_no_live_readings(monkeypatch):
-    """Its follow-up tools are control__* and audit__*. Without this it answered
-    from an old audit record during a real fault and lowered the status."""
+def test_only_cascade_is_told_how_to_read_the_plant(monkeypatch):
+    """The other loops' prompts already cover it (gh-125)."""
     told = {
-        mode: "never write a FINDINGS or SUMMARY"
+        mode: "Reading the plant on this turn"
         in _text(_run(monkeypatch, mode, FOLLOW_UP).systems[0])
         for mode in LOOPS
     }
@@ -155,12 +154,14 @@ def test_the_cached_block_is_the_same_on_both(monkeypatch, mode):
     first = _run(monkeypatch, mode, FIRST, FINDINGS).systems[-1]
     later = _run(monkeypatch, mode, FOLLOW_UP).systems[-1]
     assert later[0] == first[0]
-    assert "cache_control" in later[0] and "cache_control" not in later[1]
+    assert "cache_control" in later[0]
+    # Cascade's follow-up block is long and never changes, so it is cached too.
+    assert ("cache_control" in later[1]) == (mode == "multi")
 
 
-@pytest.mark.parametrize("mode", ["single", "multi"])
-def test_a_follow_ups_verdict_is_recorded(monkeypatch, mode):
-    _run(monkeypatch, mode, FOLLOW_UP, f"It tripped.\n\n{FINDINGS}")
+def test_a_follow_ups_verdict_is_recorded(monkeypatch):
+    # Multi-agent also needs a live reading: test_follow_up_readings.py.
+    _run(monkeypatch, "single", FOLLOW_UP, f"It tripped.\n\n{FINDINGS}")
     (row,) = session_store.get_session_summaries()
     assert (row["status"], row["confidence"]) == ("Fault Detected", 0.9)
 

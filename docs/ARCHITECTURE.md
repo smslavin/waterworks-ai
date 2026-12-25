@@ -117,6 +117,12 @@ model-provider dependency. The orchestrator writes its own audit log,
    leading with a `SUMMARY:` block. Cascade has its own tools:
    `control__*` and `audit__*` — the only agent in the system that can
    propose a control action or query the audit trail.
+   A **follow-up question** skips the fan-out and goes to Cascade alone. On
+   those turns it also gets `mqtt__scan` and `influxdb__query`, capped at
+   `FOLLOW_UP_MAX_READS` (4) calls. A verdict in the answer reaches the panel
+   and the session record only if a scan on that turn returned a value the
+   plant had just published (`retain: false`). Otherwise `verdict.annotate()`
+   holds it back and the last status stands.
 6. **If Cascade proposes a control action** (`control__propose_action`), the
    backend intercepts the call before it reaches the aggregator, streams an
    `action_proposed` event to the frontend, and blocks on a `Future`
