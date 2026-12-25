@@ -37,12 +37,21 @@ _PLANT_TOPIC_ROOT = os.environ.get("PLANT_TOPIC_ROOT", "Plant/WTP")
 
 _process_state_cache: tuple[float, str] | None = None
 _PROCESS_STATE_TTL = 60.0
-_unit_running: dict[str, bool] = (
-    {}
-)  # populated by _fetch_process_state; keyed by unit name
+# Populated by _fetch_process_state; keyed by unit name. None: the unit has a
+# Running signal, but no live reading of it.
+_unit_running: dict[str, bool | None] = {}
 
 _topo = _load_topology()
 _TYPE_ORDER = [et.name for et in _topo.equipment_types]
+# Unit name -> type name, the segment before the unit in its topics. A broker
+# keeps topics from an earlier layout, with the same unit under another type.
+UNIT_TYPES = {
+    inst.name: _topo.get_equipment_type(inst.type_id).name
+    for inst in _topo.equipment_instances
+}
+_RUNNING_UNITS = [
+    inst.name for inst in _topo.equipment_instances if inst.tag_bindings.get("running")
+]
 _LABEL_OVERRIDES = {"UV": "UV", "Dosing": "Dosing", "StorageTank": "Storage Tanks"}
 _TYPE_LABELS = {k: _LABEL_OVERRIDES.get(k, k + "s") for k in _TYPE_ORDER}
 
@@ -92,7 +101,8 @@ def _parse_scan_entries(raw: str) -> dict[str, dict[str, list[str]]]:
     {type: {running: [...], stopped: [...]}}. Topic paths are
     <PLANT_TOPIC_ROOT>/<Type>/<Instance>/<Attribute> — PLANT_TOPIC_ROOT can
     itself contain "/" (e.g. "Plant/WTP2"), so pull the last 3 segments
-    rather than stripping a fixed-depth prefix."""
+    rather than stripping a fixed-depth prefix. A type also gets an "unknown"
+    list for units whose Running value isn't live (gh-128)."""
     units: dict[str, dict[str, list[str]]] = {}
     try:
         entries = json.loads(raw).get("entries", [])
@@ -105,12 +115,28 @@ def _parse_scan_entries(raw: str) -> dict[str, dict[str, list[str]]]:
         if len(parts) < 3 or parts[-1] != "Running":
             continue
         type_, instance = parts[-3], parts[-2]
+        if UNIT_TYPES.get(instance, type_) != type_:
+            continue
         if type_ not in units:
             units[type_] = {"running": [], "stopped": []}
-        bucket = "running" if entry.get("last_value") else "stopped"
-        units[type_][bucket].append(instance)
+        # Not `quality == "good"`: a live value can be uncertain too, and
+        # mqtt-mcp before 1.0.8 calls a retained one good.
+        if entry.get("retain") or entry.get("quality") == "bad":
+            bucket = "unknown"
+        else:
+            bucket = "running" if entry.get("last_value") else "stopped"
+        units[type_].setdefault(bucket, []).append(instance)
 
     return units
+
+
+def _add_missing_units(units: dict[str, dict[str, list[str]]]) -> None:
+    """Add the topology's units that the scan had no Running value for."""
+    seen = {n for data in units.values() for names in data.values() for n in names}
+    for name in _RUNNING_UNITS:
+        if name not in seen:
+            data = units.setdefault(UNIT_TYPES[name], {"running": [], "stopped": []})
+            data.setdefault("unknown", []).append(name)
 
 
 def _format_process_state(units: dict[str, dict[str, list[str]]]) -> str:
@@ -129,22 +155,27 @@ def _format_process_state(units: dict[str, dict[str, list[str]]]) -> str:
         row = f"{label:<10} Running: {run_s}"
         if stop_s:
             row += f"\n           Stopped: {stop_s}"
+        if data.get("unknown"):
+            row += f"\n           No live reading: {', '.join(data['unknown'])}"
         lines.append(row)
 
     return "\n".join(lines)
 
 
 def running_state_for(unit_names: list[str]) -> str:
-    """Return a compact running-state string for a subset of units (for specialist prompts)."""
-    if not _unit_running:
-        return ""
-    running = [u for u in unit_names if _unit_running.get(u, False)]
-    stopped = [u for u in unit_names if not _unit_running.get(u, False)]
+    """Return a compact running-state string for a subset of units (for specialist prompts).
+    Units without a Running signal are left out."""
+    known = [u for u in unit_names if u in _unit_running]
+    running = [u for u in known if _unit_running[u]]
+    stopped = [u for u in known if _unit_running[u] is False]
+    unknown = [u for u in known if _unit_running[u] is None]
     parts = []
     if running:
         parts.append(f"Running: {', '.join(running)}")
     if stopped:
         parts.append(f"Stopped: {', '.join(stopped)}")
+    if unknown:
+        parts.append(f"No live reading: {', '.join(unknown)}")
     return "  ".join(parts) if parts else ""
 
 
@@ -161,12 +192,15 @@ async def _fetch_process_state() -> str:
             timeout=10.0,
         )
         parsed = _parse_scan_entries(raw)
+        if parsed:
+            _add_missing_units(parsed)
+        value = {"running": True, "stopped": False, "unknown": None}
         _unit_running = {
-            name: True for data in parsed.values() for name in data["running"]
+            name: value[bucket]
+            for data in parsed.values()
+            for bucket, names in data.items()
+            for name in names
         }
-        _unit_running.update(
-            {name: False for data in parsed.values() for name in data["stopped"]}
-        )
         state = _format_process_state(parsed)
     except Exception as exc:
         logger.warning("Could not fetch process state from MQTT: %s", exc)
@@ -182,6 +216,7 @@ def build_system_prompt(process_units: str, alarm_history: str) -> str:
         findings_instruction=verdict.FINDINGS_INSTRUCTION,
         summary_instruction=verdict.SUMMARY_INSTRUCTION,
         mqtt_topic_root=_PLANT_TOPIC_ROOT,
+        reading_quality=READING_QUALITY,
     )
 
 
@@ -190,6 +225,35 @@ CLAUDE_MODELS = [
     "claude-opus-5-5",
     "claude-haiku-4-5",
 ]
+
+DATA_STOPPED = """InfluxDB holds only values the plant published. If the newest InfluxDB point for
+a signal is more than a few minutes old, its data stopped then: say when. The
+points before that show the past. They don't show or confirm the present state."""
+
+# What `quality` and `retain` mean to an agent that reads MQTT (gh-128). A scan
+# reports both; read_tag reports only quality.
+READING_QUALITY = f"""── Old readings: check this before you choose a Status ────────────────────────
+A scan entry with "retain": true is an old value: the last one published, maybe
+days ago. So is a read_tag result with quality "uncertain". The timestamp is
+when it was received, not when it was measured. Never report an old value as
+current. A scan entry with "retain": false is live even if its quality is
+"uncertain": use it, and say it is doubtful. Never use a reading whose quality
+is "bad".
+
+{DATA_STOPPED}
+
+Before you choose a Status for a unit, sort its signals into live and old:
+- No signal is live: its present state is unknown and its data is missing.
+  Status is Anomaly Detected and Confidence is 0.3 or lower, whatever the old
+  values were. Healthy old values don't make it Normal. Old values that match a
+  fault mode don't make it Fault Detected and don't raise Confidence: the fault
+  may be long gone. The first observation says there is no live reading, and
+  since when if InfluxDB shows it. Give the last values as history only.
+- Some signals are live: judge the unit on those alone. An old signal is
+  missing evidence, not a symptom, so don't match it to a fault mode. Name it
+  as having no live reading, and lower Confidence.
+If you cover several units, a live fault on one still sets the overall Status
+and Confidence."""
 
 _SYSTEM_PROMPT_BASE = """You are a process diagnostics assistant for a water treatment plant (WTP).
 
@@ -232,6 +296,8 @@ queries, and is intentionally expensive.
 
 Always cite specific values and timestamps (e.g. "Flow is 12.4 L/min at 14:32:05").
 Do not assert a value without first reading it from a tool.
+
+{reading_quality}
 
 ── Control actions ────────────────────────────────────────────────────────────
 You can propose and execute process control changes using control tools:

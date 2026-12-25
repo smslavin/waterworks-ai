@@ -82,6 +82,11 @@ def _handle_fault_event(payload_str: str) -> None:
 
 
 def on_message(client, userdata, msg):
+    # The broker's stored copy, sent when we subscribe. It may be days old, and
+    # the point would carry the time it arrived.
+    if msg.retain:
+        return
+
     parts = msg.topic.split("/")
 
     # Fault event: Plant/WTP/Events/FaultInjected

@@ -23,6 +23,9 @@ import verdict
 from claude_loop import (
     _INFLUXDB_BUCKET,
     _PLANT_TOPIC_ROOT,
+    DATA_STOPPED,
+    READING_QUALITY,
+    UNIT_TYPES,
     _fetch_process_state,
     running_state_for,
 )
@@ -195,7 +198,9 @@ def _build_specialists(topology) -> list[dict]:
             "tool_prefixes": _HISTORIAN_TOOL_PREFIXES,
             # Area specialists get the FINDINGS instruction from core's
             # build_specialist_prompt(); the Historian's prompt is ours.
-            "system": _HISTORIAN_SYSTEM + "\n\n" + verdict.FINDINGS_INSTRUCTION,
+            "system": "\n\n".join(
+                [_HISTORIAN_SYSTEM, DATA_STOPPED, verdict.FINDINGS_INSTRUCTION]
+            ),
         }
     )
     return specialists
@@ -343,7 +348,9 @@ InfluxDB: Available measurements are wtp_process and wtp_fault_events.
 Do NOT call list_measurements — use these directly.
 
 Flux syntax: boolean operators are lowercase — use `or`, `and`, `not`.
-Never use uppercase OR / AND / NOT — they are parsed as identifiers and will cause a 400 error."""
+Never use uppercase OR / AND / NOT — they are parsed as identifiers and will cause a 400 error.
+
+""" + READING_QUALITY
 
 _ORCHESTRATOR_TOOL_PREFIXES = ("control__", "audit__")
 _ACTION_TIMEOUT = 300  # seconds to wait for operator decision
@@ -364,10 +371,15 @@ def _parse_findings(text: str) -> tuple[str, float]:
 
 
 async def _ensure_findings(
-    client: anthropic.AsyncAnthropic, model: str, full_text: str, name: str
+    client: anthropic.AsyncAnthropic,
+    model: str,
+    full_text: str,
+    name: str,
+    note: str = "",
 ) -> str:
     """Force a FINDINGS block onto full_text if it doesn't already have one —
-    shared by both the natural end-of-turn case and the max-rounds cutoff."""
+    shared by both the natural end-of-turn case and the max-rounds cutoff.
+    `note` is _OldReadings.note(): this call sees none of the readings."""
     if _findings(full_text):
         return full_text
     try:
@@ -381,7 +393,8 @@ async def _ensure_findings(
                         f"Based on this diagnostic analysis, complete the FINDINGS block.\n"
                         f"Required format:\nFINDINGS:\nStatus: <Normal|Anomaly Detected|Fault Detected>\n"
                         f"Confidence: <0.0-1.0>\nKey observations:\n- <bullet>\n\n"
-                        f"Analysis:\n{full_text[-800:]}"
+                        + (f"{note}\n\n" if note else "")
+                        + f"Analysis:\n{full_text[-800:]}"
                     ),
                 },
                 {"role": "assistant", "content": "FINDINGS:\nStatus:"},
@@ -421,6 +434,7 @@ async def _run_specialist(
     tool_calls_all: list,
     running_state: str = "",
     cascade_id: str | None = None,
+    old_readings: "_OldReadings | None" = None,
 ) -> None:
     name = config["name"]
     start = time.monotonic()
@@ -453,6 +467,8 @@ async def _run_specialist(
             "content": f"{query}\n\nEnd your response with the FINDINGS block as instructed.",
         }
     ]
+    if old_readings is None:
+        old_readings = _OldReadings(config["unit_names"])
     full_text = ""
     input_tokens = output_tokens = 0
     cache_creation_input_tokens = cache_read_input_tokens = 0
@@ -494,7 +510,11 @@ async def _run_specialist(
 
             if final.stop_reason == "end_turn":
                 full_text = await _ensure_findings(
-                    client, SPECIALIST_MODEL, full_text, name
+                    client,
+                    SPECIALIST_MODEL,
+                    full_text,
+                    name,
+                    old_readings.note(config["unit_names"]),
                 )
                 break
 
@@ -505,7 +525,11 @@ async def _run_specialist(
                     SPECIALIST_MAX_ROUNDS,
                 )
                 full_text = await _ensure_findings(
-                    client, SPECIALIST_MODEL, full_text, name
+                    client,
+                    SPECIALIST_MODEL,
+                    full_text,
+                    name,
+                    old_readings.note(config["unit_names"]),
                 )
                 break
 
@@ -555,6 +579,7 @@ async def _run_specialist(
                         }
                     )
 
+                    old_readings.see(block.name, result)
                     stored = (
                         result
                         if len(result) <= TOOL_RESULT_MAX_CHARS
@@ -568,6 +593,8 @@ async def _run_specialist(
                         }
                     )
 
+                if note := old_readings.note(config["unit_names"]):
+                    tool_results.append({"type": "text", "text": note})
                 conv = conv + [
                     {"role": "assistant", "content": assistant_content},
                     {"role": "user", "content": tool_results},
@@ -651,6 +678,78 @@ async def _run_specialist(
         }
     )
     await queue.put(None)  # sentinel — this specialist is done
+
+
+class _OldReadings:
+    """Which signals the specialists' scans found no live value for. One per
+    question, shared by its specialists.
+
+    READING_QUALITY says what to do about those, but the specialist model still
+    diagnosed faults from old values when the rule was only in the system
+    prompt (gh-128). note() repeats it next to the readings, with names, and
+    synthesis_note() does the same for Cascade, which sees no readings.
+    """
+
+    def __init__(self, unit_names: list[str]):
+        self._live: dict[str, dict[str, bool]] = {u: {} for u in unit_names}
+
+    def see(self, tool: str, result: str) -> None:
+        if tool != _SCAN_TOOL:
+            return
+        try:
+            for entry in json.loads(result)["entries"]:
+                type_, unit, signal = entry["topic"].split("/")[-3:]
+                if unit in self._live and UNIT_TYPES.get(unit) == type_:
+                    # Live once is live: a short scan can miss a publish.
+                    signals = self._live[unit]
+                    signals[signal] = signals.get(signal) or not entry["retain"]
+        except (ValueError, KeyError, TypeError):
+            return
+
+    def _silent_units(self) -> list[str]:
+        """Units that were scanned and had no live value."""
+        return [u for u, s in self._live.items() if s and not any(s.values())]
+
+    def synthesis_note(self) -> str:
+        """For Cascade; empty when every unit scanned had some live value. In
+        the gh-128 live check it took the Historian's fault, which was over
+        when the data stopped, as the plant's status."""
+        silent = self._silent_units()
+        if not silent:
+            return ""
+        return (
+            f"Checked against the live scan: no live reading at all from "
+            f"{', '.join(silent)}, so the present state there is unknown. A fault "
+            "that any agent reports there, the Historian included, comes from "
+            "data that has stopped: report it as history. For those units use "
+            "Status: Anomaly Detected. Only a fault with live readings makes the "
+            "Status Fault Detected."
+        )
+
+    def note(self, units: list[str]) -> str:
+        """For the specialist covering `units`; empty when all it scanned was live."""
+        lines = []
+        for unit in units:
+            signals = self._live.get(unit, {})
+            old = [name for name, live in signals.items() if not live]
+            if not old:
+                continue
+            if len(old) == len(signals):
+                lines.append(
+                    f"- {unit}: no live reading at all. Its present state is unknown. "
+                    "On its own it is Status: Anomaly Detected, Confidence: 0.3. Not "
+                    "Fault Detected, even if its old values or InfluxDB history match "
+                    "a fault mode, and not Normal."
+                )
+            else:
+                lines.append(
+                    f"- {unit}: no live reading of {', '.join(old)}. Say so. Choose "
+                    "the Status from its live signals alone: the old value is not "
+                    "a symptom, however far out of range it is."
+                )
+        if not lines:
+            return ""
+        return "Checked against your scan:\n" + "\n".join(lines)
 
 
 class _LiveReads:
@@ -950,6 +1049,7 @@ async def run_multi_agent(
     # ── Fan-out: specialists run in parallel ───────────────────────────────────
     queue = asyncio.Queue()
     tool_calls_all: list = []  # shared; list.append is GIL-safe across tasks
+    old_readings = _OldReadings([i.name for i in _topology.equipment_instances])
 
     tasks = [
         asyncio.create_task(
@@ -964,6 +1064,7 @@ async def run_multi_agent(
                 tool_calls_all,
                 running_state=running_state_for(spec["unit_names"]),
                 cascade_id=cascade_id,
+                old_readings=old_readings,
             )
         )
         for spec in active_specialists
@@ -1017,6 +1118,9 @@ async def run_multi_agent(
     orchestrator_user = (
         f"User question: {user_message}\n\n" f"Specialist findings:\n\n{findings_text}"
     )
+    synthesis_note = old_readings.synthesis_note()
+    if synthesis_note:
+        orchestrator_user += f"\n\n{synthesis_note}"
 
     orch_start = time.monotonic()
     # Thread prior conversation history into Cascade so follow-up questions
@@ -1060,6 +1164,11 @@ async def run_multi_agent(
                 else "Normal" if _statuses else "Unknown"
             )
         )
+        # The worst finding may describe a unit whose data has since stopped, so
+        # record what Cascade concluded, as the panel shows it.
+        concluded = verdict.parse(text_content) if synthesis_note else None
+        if concluded:
+            overall_status = concluded["status"]
         avg_confidence = round(sum(_confs) / len(_confs), 3) if _confs else None
         session_store.log_session_summary(
             session_id=session_id,
