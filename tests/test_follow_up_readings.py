@@ -54,13 +54,9 @@ _TOOLS = [
 ]
 
 
-def _scan(*retained, topic="Plant/WTP/Pump/RawWater_01/Flow"):
+def _scan(*stale, topic="Plant/WTP/Pump/RawWater_01/Flow"):
     return json.dumps(
-        {
-            "entries": [
-                {"topic": topic, "last_value": 1.75, "retain": r} for r in retained
-            ]
-        }
+        {"entries": [{"topic": topic, "last_value": 1.75, "stale": r} for r in stale]}
     )
 
 
@@ -245,7 +241,7 @@ def test_a_verdict_after_a_live_scan_counts(monkeypatch):
         _scan(False, topic="Plant/WTP/Events/FaultInjected"),
         '["unexpected"]',
     ],
-    ids=["failed", "empty", "all retained", "event only", "other shape"],
+    ids=["failed", "empty", "all stale", "event only", "other shape"],
 )
 def test_a_verdict_without_live_values_does_not(monkeypatch, scan):
     events, _, _ = _run(monkeypatch, [[(SCAN, UNIT)], FAULT], scan=scan)

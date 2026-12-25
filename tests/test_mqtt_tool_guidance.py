@@ -58,7 +58,7 @@ def test_fetch_process_state_calls_mqtt_scan(monkeypatch):
 
 
 def _entry(topic, value):
-    return {"topic": topic, "last_value": value, "quality": "good", "retain": False}
+    return {"topic": topic, "last_value": value, "quality": "good", "stale": False}
 
 
 def test_parse_scan_entries_buckets_running_and_stopped_by_type():

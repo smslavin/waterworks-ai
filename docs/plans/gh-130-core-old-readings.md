@@ -1,6 +1,6 @@
 # Plan: Use core's old-reading rules instead of our own
 
-Issue: #130 · Status: accepted · Accepted: 2026-12-25
+Issue: #130 · Status: done · Accepted: 2026-12-25
 
 ## Intent
 fieldworks-core 1.10.0 provides the old-reading rule and notes that #128 added here. Use core's,
@@ -65,8 +65,9 @@ None. adapters 1.1.0, core 1.10.0 and spec v0.8 are released.
 ## Risks
 - **A binding that doesn't match gives no note, silently.** A test checks that the bindings match
   the topics the simulator publishes, for the default root and for `Plant/WTP2`.
-- **Eastside's graph gets corrected tag IDs** the next time it is seeded. Checked with a scratch
-  graph, not the real one.
+- **Only a new or rebuilt graph gets Eastside's corrected tag IDs.** memory-mcp seeds an empty
+  graph and leaves an existing one alone, so Eastside's keeps its old IDs until it is rebuilt.
+  Checked with scratch graphs, not the real one.
 - **chat-ui is upgraded before mqtt-mcp.** Every unit shows "No live reading", follow-ups keep the
   last status, and the log says why. Wrong in the safe direction, except that a retained value from
   before 1.0.8 still gets no note.
@@ -93,3 +94,17 @@ None. adapters 1.1.0, core 1.10.0 and spec v0.8 are released.
 - With mqtt-mcp 1.0.8, the warning appears once.
 
 ## Changes during build
+- The graph risk was wrong and is corrected above: an existing graph is never re-seeded.
+- `chat-ui/uv.lock` changed too, for core 1.10.0.
+
+Results:
+- Model runs: 60 of 60, 5 per case, for the single agent and a specialist. Silent units got 0.2
+  to 0.3.
+- Live, mqtt-mcp 1.1.0, RawWater_01 silent: Anomaly Detected at 0.3 from the single agent and from
+  Intake, which covers the pump. Cascade also said Anomaly Detected. Distribution, Treatment and
+  the Historian said the same at 0.75 to 0.85: the notes for a unit go only to its own area's
+  specialist. #128's live check had the same.
+- Live, pump back: both modes read it as healthy now. Multi-agent said Normal. The single agent said
+  Anomaly Detected at 0.6 because of faults logged earlier that evening.
+- mqtt-mcp 1.0.8: one warning over four questions.
+- The real audit log, metrics and `data/` were unchanged after the live check.

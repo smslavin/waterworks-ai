@@ -96,7 +96,7 @@ How it works: [ARCHITECTURE.md](docs/ARCHITECTURE.md#approval-flow-and-grants). 
 
 - **The grant executes, not the approval**: one-time, bound to the exact proposed args; a drifted call (rounded value, other target) is refused, never coerced.
 - **One dispatch path**: single-agent and both Cascade paths call tools through `chat-ui/tool_dispatch.py` (`ToolCall`); specialists never get control tools. Don't add another path (`tests/test_approval_flow.py`).
-- **Every `@mcp.tool` passes `annotations=`** (`tests/test_tool_policy.py`). Unless `readOnlyHint=true` or `destructiveHint=false` a tool needs approval, and only `control__set_setpoint`/`control__clear_fault` are approvable, so the rest are hidden from models. Needs fieldworks-adapters ≥ 1.0.5, mcp-aggregator ≥ 2.0. `backends.json` also blocks `write_tag`.
+- **Every `@mcp.tool` passes `annotations=`** (`tests/test_tool_policy.py`). Unless `readOnlyHint=true` or `destructiveHint=false` a tool needs approval, and only `control__set_setpoint`/`control__clear_fault` are approvable, so the rest are hidden from models. Needs fieldworks-adapters ≥ 1.1.0, mcp-aggregator ≥ 2.0. `backends.json` also blocks `write_tag`.
 - **Loopback by default** (`BIND_HOST`, chat-ui and :8090). Exposed, chat-ui requires `WATERWORKS_API_TOKEN` on state-changing and operator-content routes; behind Tailscale Serve (which arrives on loopback) set `WATERWORKS_REQUIRE_TOKEN=1`.
 - **Every new route is gated or on `auth.py`'s reviewed-open list** (`tests/test_route_gates.py`). It's a shared secret, not a login system: read `auth.py`'s docstring before extending it.
 - **Reactive alarms broadcast before their diagnosis** (`tests/test_mobile.py::test_critical_alarm_is_broadcast_before_cascade`).

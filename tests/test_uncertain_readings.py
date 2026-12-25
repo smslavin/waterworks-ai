@@ -1,8 +1,9 @@
 """Old readings are never shown to an agent as current (gh-128).
 
 A broker keeps the last message on a topic for as long as it runs, so a dead
-sensor still has a value. mqtt__scan marks that copy "retain": true, and since
-mqtt-mcp 1.0.8 also "quality": "uncertain"."""
+sensor still has a value. mqtt-mcp marks that copy "stale": true. The rule and
+the notes are fieldworks-core's (gh-130), which tests their wording; these tests
+cover where they go."""
 
 import asyncio
 import json
@@ -14,13 +15,19 @@ import pytest
 import claude_loop
 import multi_agent_loop
 
+from fieldworks.agents import (
+    OLD_READINGS_INSTRUCTION,
+    STOPPED_DATA_INSTRUCTION,
+    LiveSignals,
+)
 
-def _running(type_, unit, value, retain=False, quality=None):
+
+def _running(type_, unit, value, stale=False, quality=None):
     return {
         "topic": f"Plant/WTP/{type_}/{unit}/Running",
         "last_value": value,
-        "retain": retain,
-        "quality": quality or ("uncertain" if retain else "good"),
+        "stale": stale,
+        "quality": quality or ("uncertain" if stale else "good"),
     }
 
 
@@ -35,19 +42,17 @@ def states(monkeypatch):
         monkeypatch.setattr(claude_loop, "call_mcp_tool", scan)
         monkeypatch.setattr(claude_loop, "_process_state_cache", None)
         monkeypatch.setattr(claude_loop, "_unit_running", {})
+        monkeypatch.setattr(claude_loop, "_warned_adapter_is_old", False)
         return asyncio.run(claude_loop._fetch_process_state())
 
     return run
 
 
-@pytest.mark.parametrize("quality", ["uncertain", "good"])  # 1.0.8, and before it
 @pytest.mark.parametrize("value", [1.0, 0.0])
-def test_a_retained_running_value_is_neither_running_nor_stopped(
-    states, quality, value
-):
+def test_an_old_running_value_is_neither_running_nor_stopped(states, value):
     text = states(
         [
-            _running("Pump", "RawWater_01", value, retain=True, quality=quality),
+            _running("Pump", "RawWater_01", value, stale=True),
             _running("Pump", "RawWater_02", 1.0),
         ]
     )
@@ -93,28 +98,30 @@ def test_a_failed_scan_says_nothing_about_units(states):
     assert claude_loop.running_state_for(["RawWater_01"]) == ""
 
 
-@pytest.mark.parametrize(
-    "prompt",
-    [
-        lambda: claude_loop.build_system_prompt("", ""),
-        lambda: multi_agent_loop._SPECIALIST_TOOL_GUIDANCE,
-    ],
-    ids=["single-agent", "specialist"],
-)
-def test_agents_that_read_mqtt_are_told_what_an_old_reading_is(prompt):
-    text = prompt()
-    assert '"retain": true' in text
-    assert '"uncertain"' in text
-    assert "no live reading" in text
-    assert "newest InfluxDB point" in text
-
-
-def test_the_historian_is_told_when_data_stopped():
-    historian = next(
-        s for s in multi_agent_loop.SPECIALISTS if s["name"] == "historian"
+def test_an_adapter_that_does_not_report_stale_is_warned_about_once(states, caplog):
+    entry = _running("Pump", "RawWater_01", 1.0)
+    del entry["stale"]
+    states([entry])
+    assert claude_loop.running_state_for(["RawWater_01"]) == (
+        "No live reading: RawWater_01"
     )
-    assert "newest InfluxDB point" in historian["system"]
-    assert '"retain"' not in historian["system"]
+    claude_loop._parse_scan_entries(json.dumps({"entries": [entry]}))
+    warnings = [r for r in caplog.records if "report `stale`" in r.getMessage()]
+    assert len(warnings) == 1
+
+
+def test_no_warning_about_an_adapter_that_reports_stale(states, caplog):
+    states([_running("Pump", "RawWater_01", 1.0)])
+    assert not [r for r in caplog.records if "stale" in r.getMessage()]
+
+
+def test_every_agent_that_reads_mqtt_gets_the_rule_once():
+    assert claude_loop.build_system_prompt("", "").count(OLD_READINGS_INSTRUCTION) == 1
+    for spec in multi_agent_loop.SPECIALISTS:
+        prompt = spec["system"] + multi_agent_loop._SPECIALIST_TOOL_GUIDANCE
+        historian = spec["name"] == "historian"
+        assert prompt.count(OLD_READINGS_INSTRUCTION) == (0 if historian else 1)
+        assert prompt.count(STOPPED_DATA_INSTRUCTION) == 1
 
 
 # ── the note beside a specialist's readings ──────────────────────────────────
@@ -125,60 +132,11 @@ def _signals(unit, live=(), old=()):
         {
             "topic": f"Plant/WTP/Pump/{unit}/{name}",
             "last_value": 1.0,
-            "retain": name in old,
+            "stale": name in old,
             "quality": "uncertain" if name in old else "good",
         }
         for name in (*live, *old)
     ]
-
-
-def _note(*entries, units=("RawWater_01", "RawWater_02")):
-    readings = multi_agent_loop._OldReadings(list(units))
-    readings.see("mqtt__scan", json.dumps({"entries": list(entries)}))
-    return readings.note(list(units))
-
-
-def test_no_note_when_everything_is_live():
-    assert _note(*_signals("RawWater_01", live=("Flow", "Running"))) == ""
-
-
-def test_the_note_names_a_unit_with_no_live_reading():
-    note = _note(
-        *_signals("RawWater_01", old=("Flow", "Running")),
-        *_signals("RawWater_02", live=("Flow",)),
-    )
-    assert "RawWater_01: no live reading at all" in note
-    assert "Status: Anomaly Detected, Confidence: 0.3" in note
-    assert "RawWater_02" not in note
-
-
-def test_the_note_names_the_old_signals_of_a_live_unit():
-    note = _note(*_signals("RawWater_01", live=("Flow",), old=("Pressure",)))
-    assert "RawWater_01: no live reading of Pressure." in note
-    assert "at all" not in note
-
-
-def test_the_note_ignores_other_areas_units():
-    assert _note(*_signals("UV_01", old=("Intensity",))) == ""
-
-
-@pytest.mark.parametrize("order", [("old", "live"), ("live", "old")])
-def test_a_signal_seen_live_once_is_live(order):
-    # Specialists choose how long a scan lasts: a short one can miss a publish.
-    readings = multi_agent_loop._OldReadings(["RawWater_01"])
-    for state in order:
-        entries = _signals("RawWater_01", **{state: ("Flow",)})
-        readings.see("mqtt__scan", json.dumps({"entries": entries}))
-    assert readings.note(["RawWater_01"]) == ""
-    assert readings.synthesis_note() == ""
-
-
-@pytest.mark.parametrize("result", ["Error calling mqtt__scan: down", "[]", "{}"])
-def test_an_unreadable_scan_leaves_no_note(result):
-    readings = multi_agent_loop._OldReadings(["RawWater_01"])
-    readings.see("mqtt__scan", result)
-    assert readings.note(["RawWater_01"]) == ""
-    assert readings.synthesis_note() == ""
 
 
 class _Model:
@@ -247,29 +205,14 @@ def test_a_specialist_sees_the_note_with_its_readings_and_in_the_fallback(monkey
     assert "RawWater_01: no live reading" in fallback[0]["content"]
 
 
-def _synthesis_note(*entries):
-    readings = multi_agent_loop._OldReadings(["RawWater_01", "RawWater_02"])
-    readings.see("mqtt__scan", json.dumps({"entries": list(entries)}))
-    return readings.synthesis_note()
-
-
-def test_cascade_is_told_which_units_have_no_live_reading():
-    note = _synthesis_note(
-        *_signals("RawWater_01", old=("Flow", "Running")),
-        *_signals("RawWater_02", live=("Flow",), old=("Pressure",)),
-    )
-    assert "no live reading at all from RawWater_01," in note
-    assert "RawWater_02" not in note
-
-
-def _multi_agent_run(monkeypatch, retained, cascade_says):
+def _multi_agent_run(monkeypatch, stale, cascade_says):
     """A real run with stub agents. Returns Cascade's input and the saved status."""
     seen = {}
 
-    async def specialist(config, *args, old_readings, **kwargs):
+    async def specialist(config, *args, signals, **kwargs):
         queue = args[5]
-        entries = _signals("RawWater_01", **{"old" if retained else "live": ("Flow",)})
-        old_readings.see("mqtt__scan", json.dumps({"entries": entries}))
+        entries = _signals("RawWater_01", **{"old" if stale else "live": ("Flow",)})
+        signals.see(json.dumps({"entries": entries}))
         status = "Fault Detected" if config["name"] == "historian" else "Normal"
         await queue.put(
             {
@@ -333,17 +276,18 @@ def _renamed(old_first, signal):
         {
             "topic": f"Plant/WTP/{type_}/RawWater_01/{signal}",
             "last_value": 1.0,
-            "retain": retain,
-            "quality": "uncertain" if retain else "good",
+            "stale": stale,
+            "quality": "uncertain" if stale else "good",
         }
-        for type_, retain in (("OldPump", True), ("Pump", False))
+        for type_, stale in (("OldPump", True), ("Pump", False))
     ]
     return entries if old_first else entries[::-1]
 
 
 @pytest.mark.parametrize("old_first", [True, False])
 def test_a_leftover_topic_does_not_hide_the_live_one(states, old_first):
-    assert _note(*_renamed(old_first, "Flow")) == ""
-    assert _synthesis_note(*_renamed(old_first, "Flow")) == ""
+    signals = LiveSignals(multi_agent_loop._topology)
+    signals.see({"entries": _renamed(old_first, "Flow")})
+    assert signals.specialist_note("intake") == ""
     states(_renamed(old_first, "Running"))
     assert claude_loop.running_state_for(["RawWater_01"]) == "Running: RawWater_01"
