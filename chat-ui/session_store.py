@@ -97,6 +97,14 @@ def extract_status_single(text: str) -> tuple[str, float | None]:
     return status, _HEURISTIC_CONFIDENCE[status]
 
 
+def follow_up_status(text: str) -> tuple[str | None, float | None]:
+    """Status/confidence of a follow-up turn: its verdict block's, or None
+    when it has none. Not guessed, and not "Unknown", which means a diagnosis
+    that failed and which audit-mcp lists as an incident (gh-120)."""
+    block = verdict.parse(text)
+    return (block["status"], block["confidence"]) if block else (None, None)
+
+
 # ── DB helpers ─────────────────────────────────────────────────────────────────
 
 
@@ -211,7 +219,7 @@ def log_session_summary(
     user_question: str,
     equipment: list[str],
     diagnosis: str,
-    status: str,
+    status: str | None,
     confidence: float | None,
     mode: str = "single",
 ) -> None:

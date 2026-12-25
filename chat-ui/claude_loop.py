@@ -278,8 +278,8 @@ When answering an area-wide or plant-wide status query (not a single piece of
 equipment), use the SUMMARY block instead:
 {summary_instruction}
 
-Omit both blocks for general conversation or follow-up questions that do not
-constitute a fresh equipment diagnosis or a status overview."""
+Omit both blocks for general conversation: an answer that is neither an
+equipment diagnosis nor a status overview."""
 
 
 async def run_chat(
@@ -341,6 +341,11 @@ async def run_chat(
             "cache_control": {"type": "ephemeral"},
         }
     ]
+
+    # After the cached block, so the cached prefix is the same on every turn.
+    follow_up = verdict.is_follow_up(messages)
+    if follow_up:
+        cached_system.append({"type": "text", "text": verdict.FOLLOW_UP_INSTRUCTION})
 
     # Track all tool calls for equipment extraction at session end
     _tool_calls_made: list[tuple[str, dict]] = []
@@ -533,9 +538,12 @@ async def run_chat(
         # Write session summary for compliance audit trail
         if _final_response_text or _tool_calls_made:
             equipment = session_store.extract_equipment(_tool_calls_made)
-            status, confidence = session_store.extract_status_single(
-                _final_response_text
+            read_status = (
+                session_store.follow_up_status
+                if follow_up
+                else session_store.extract_status_single
             )
+            status, confidence = read_status(_final_response_text)
             session_store.log_session_summary(
                 session_id=session_id,
                 user_question=user_message,

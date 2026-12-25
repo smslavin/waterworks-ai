@@ -31,6 +31,7 @@ os.environ["AUDIT_LOG_PATH"] = os.environ.get(
 
 import audit  # noqa: E402
 import model_params  # noqa: E402
+import verdict  # noqa: E402
 from fieldworks.agents import build_enterprise_system  # noqa: E402
 from mcp_client import call_mcp_tool, list_mcp_tools  # noqa: E402
 from plant_registry import load_enterprise  # noqa: E402
@@ -88,6 +89,8 @@ async def run_chat(
             conv_messages = conv_messages[1:]
 
     system = _build_system_prompt()
+    if verdict.is_follow_up(messages):
+        system += "\n\n" + verdict.FOLLOW_UP_INSTRUCTION
 
     try:
         while True:

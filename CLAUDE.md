@@ -87,6 +87,7 @@ Key observations:
 If the block is missing, `multi_agent_loop.py` makes a cheap follow-up call with assistant prefill `"FINDINGS:\nStatus:"` to force it. Do not remove this fallback.
 
 - **One parser, in the framework** (`fieldworks.agents.verdict`). Never regex verdict text here (gh-25 removed five drifted copies); read the `verdict` event `chat-ui/verdict.py`'s `annotate()` emits on every `/api/chat` stream.
+- **Follow-up turns** (`verdict.is_follow_up`) add `FOLLOW_UP_INSTRUCTION` after the cached system block and may carry no block: the last status stands, and the session records status NULL, never a guess (`tests/test_follow_ups.py`). Never send it to a fanned-out specialist.
 - Core's prompt builders append the instructions; only our Historian prompt adds `FINDINGS_INSTRUCTION` itself (`tests/test_phase8_chatui.py`: each block exactly once).
 
 ## Approval and auth
