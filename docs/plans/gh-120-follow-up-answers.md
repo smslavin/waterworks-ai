@@ -1,6 +1,6 @@
 # Plan: Answer follow-ups without a re-diagnosis (fieldworks-core 1.9.0)
 
-Issue: #120 · Status: accepted · Accepted: 2026-12-25
+Issue: #120 · Status: done · Accepted: 2026-12-25
 
 ## Intent
 Send core 1.9.0's `FOLLOW_UP_INSTRUCTION` on follow-up turns: a follow-up answers the
@@ -81,3 +81,9 @@ for. Record an honest status for those turns.
 - `scripts/verify.sh` ends with `VERIFY OK`.
 
 ## Changes during build
+- **Cascade gets a guard after core's instruction** (`_CASCADE_FOLLOW_UP` in `multi_agent_loop.py`). Its follow-up tools are `control__*` and `audit__*` only, so it can't see current values. In the first live run, during a real fault, it answered from an old audit record that flow wasn't dropping and lowered the status from Fault to Anomaly. It now says it can't check, points to a new diagnosis, and writes no block. So in multi-agent mode a follow-up never changes the status; giving those turns live readings is a separate change.
+- Model check with simulated readings (before the guard): 30 of 30 right, 3 runs per case, single-agent and Cascade prompts.
+- Live stack, single-agent: diagnosis Anomaly Detected, then 45 s into suction starvation "is flow still dropping?" gave Fault Detected, recorded as such.
+- Live stack, multi-agent, with the guard: 5 follow-ups during the fault, none with a block, all recorded with status NULL.
+- In the first live run a single-agent follow-up with nothing changed still wrote a block, with the same status. Harmless: the status shown stays right.
+- `list_incidents` is tested by running its filter against the summary table, not by importing audit-mcp.

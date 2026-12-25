@@ -17,11 +17,19 @@ from collections.abc import AsyncIterator
 from fieldworks.agents.verdict import (  # noqa: F401 — re-exported
     FINDINGS_BLOCK,
     FINDINGS_INSTRUCTION,
+    FOLLOW_UP_INSTRUCTION,
     STATUSES,
     SUMMARY_BLOCK,
     SUMMARY_INSTRUCTION,
     parse,
 )
+
+
+def is_follow_up(messages: list[dict]) -> bool:
+    """Whether the last message continues a conversation the agent has already
+    answered in. Such a turn gets FOLLOW_UP_INSTRUCTION, and may carry no
+    verdict (spec Part III, Follow-up turns; gh-120)."""
+    return any(m["role"] == "assistant" for m in messages[:-1])
 
 
 def _event(verdict: dict) -> str:

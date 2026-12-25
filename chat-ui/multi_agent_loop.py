@@ -241,6 +241,25 @@ Use these when the operator asks about pending reviews, saved insights, or the i
 queue. Do NOT use audit__list_incidents or audit__query_history for this — those query
 diagnostic sessions, not the insight review queue."""
 
+# A follow-up goes to Cascade alone, whose only tools are control__* and
+# audit__*: it cannot see the plant as it is now. In gh-120's live check it
+# answered "is flow still dropping?" from an old audit record during a real
+# fault, and lowered the status.
+_CASCADE_FOLLOW_UP = verdict.FOLLOW_UP_INSTRUCTION + """
+
+── No live readings on this turn ──────────────────────────────────────────────
+You cannot read current values or call the Specialists on a follow-up turn.
+What you know about the plant is the earlier diagnosis in this conversation,
+as of when it was made. audit__* tools return past sessions, never the current
+state, however recent.
+
+So on this turn never say what the plant is doing now, never say a condition
+has cleared, continued or worsened, and never write a FINDINGS or SUMMARY
+block: the last reported status stands. If the question needs current readings
+or a new diagnosis, say in one sentence that you can't check from here and that
+starting a new diagnosis from the panel will. Then answer what you can from the
+earlier diagnosis, giving its time."""
+
 _topology = _load_topology()
 SPECIALISTS = _build_specialists(_topology)
 _ORCHESTRATOR_SYSTEM = (
@@ -601,6 +620,8 @@ async def _cascade_rounds(
     client,
     session_id: str,
     run: _CascadeRun,
+    *,
+    follow_up: bool = False,
 ) -> AsyncIterator[str]:
     """Run Cascade's model/tool rounds until it ends its turn.
 
@@ -609,11 +630,15 @@ async def _cascade_rounds(
     tool_dispatch.ToolCall, which owns the approval intercept.
     """
     api_tools = cache_tools(_filter_tools(all_tools, _ORCHESTRATOR_TOOL_PREFIXES))
+    system = cache_system(_ORCHESTRATOR_SYSTEM)
+    if follow_up:
+        # After the cached block, so the cached prefix stays the same.
+        system.append({"type": "text", "text": _CASCADE_FOLLOW_UP})
     while True:
         kwargs: dict = dict(
             model=ORCHESTRATOR_MODEL,
             max_tokens=4096,
-            system=cache_system(_ORCHESTRATOR_SYSTEM),
+            system=system,
             messages=conv,
         )
         if api_tools:
@@ -718,7 +743,9 @@ async def _run_cascade_only(
     ]
     run = _CascadeRun()
     try:
-        async for chunk in _cascade_rounds(conv, all_tools, client, session_id, run):
+        async for chunk in _cascade_rounds(
+            conv, all_tools, client, session_id, run, follow_up=True
+        ):
             yield chunk
     except Exception as exc:
         logger.exception("Cascade-only stream error: %s", exc)
@@ -731,13 +758,14 @@ async def _run_cascade_only(
         cascade_id=cascade_id,
         started=start_ts,
     )
+    status, confidence = session_store.follow_up_status(run.text)
     session_store.log_session_summary(
         session_id=session_id,
         user_question=user_message,
         equipment=[],
         diagnosis=run.text,
-        status="Normal",
-        confidence=None,
+        status=status,
+        confidence=confidence,
         mode="multi-followup",
     )
     yield json.dumps(
@@ -779,8 +807,7 @@ async def run_multi_agent(
     await _fetch_process_state()  # warm the cache and populate _unit_running before fan-out
 
     # ── Follow-up detection: skip specialist fan-out, route straight to Cascade ──
-    is_followup = any(m["role"] == "assistant" for m in messages[:-1])
-    if is_followup and include_orchestrator:
+    if verdict.is_follow_up(messages) and include_orchestrator:
         async for chunk in _run_cascade_only(
             messages, user_message, all_tools, client, session_id, start_ts, cascade_id
         ):
