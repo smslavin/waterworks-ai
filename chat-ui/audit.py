@@ -7,6 +7,9 @@ the file recompute the chain after editing it; the HMAC requires the key).
 both. rotate_log() seeds the new file's first record with the archive's
 final hash, so the chain spans the rotation instead of restarting blind.
 
+Size: log() rotates by itself once the file reaches AUDIT_MAX_BYTES, and
+nothing here reads the whole file, so cost doesn't grow with it (gh-114).
+
 AUDIT_KEY: unset is allowed (plaintext, dev mode) and logs a WARNING. Set
 but invalid (bad base64, wrong decoded length, or the `cryptography`
 package missing) raises at import — a misconfigured key must never
@@ -33,6 +36,8 @@ except ImportError:
 
 LOG_PATH = Path(os.environ.get("AUDIT_LOG_PATH", Path(__file__).parent / "audit.jsonl"))
 _REQUIRE_ENCRYPTION = os.environ.get("AUDIT_REQUIRE_ENCRYPTION", "0") == "1"
+_DEFAULT_MAX_BYTES = 50_000_000
+_TAIL_BLOCK = 64 * 1024
 _lock = threading.Lock()
 _seq = 0
 _prev_hash = ""  # HMAC-SHA256 hex (keyed) or SHA-256 hex (unkeyed) of last written line
@@ -69,6 +74,20 @@ def _load_key() -> bytes | None:
     return key
 
 
+def _load_max_bytes() -> int:
+    """The size at which log() rotates; 0 means never."""
+    raw = os.environ.get("AUDIT_MAX_BYTES", "").strip()
+    if not raw:
+        return _DEFAULT_MAX_BYTES
+    if not raw.isdecimal():
+        raise RuntimeError(
+            f"AUDIT_MAX_BYTES must be a whole number of bytes (0 = never "
+            f"rotate by size), got {raw!r}."
+        )
+    return int(raw)
+
+
+_MAX_BYTES = _load_max_bytes()
 _KEY = _load_key()
 MODE = "encrypted" if _KEY else "plaintext"
 
@@ -104,14 +123,43 @@ def _decode(line: str, key: bytes | None) -> str:
     return line
 
 
+def _tail_lines(path: Path, limit: int) -> list[str]:
+    """The last `limit` non-blank lines, oldest first, read backwards from
+    the end so the cost depends on those lines and not on the file's size."""
+    if limit <= 0:
+        return []
+    with open(path, "rb") as f:
+        pos = f.seek(0, os.SEEK_END)
+        blocks: list[bytes] = []
+        newlines = 0
+        complete = 0  # non-blank lines known to be whole in `blocks`
+        while pos > 0 and complete < limit:
+            size = min(_TAIL_BLOCK, pos)
+            pos -= size
+            f.seek(pos)
+            blocks.append(f.read(size))
+            newlines += blocks[-1].count(b"\n")
+            # Join only once there could be enough lines: joining per block
+            # would make a long tail quadratic.
+            if newlines > limit:
+                blocks = [b"".join(reversed(blocks))]
+                # The first piece may be cut off, unless it starts the file.
+                pieces = blocks[0].split(b"\n")[1:]
+                complete = sum(1 for p in pieces if p.strip())
+    lines = b"".join(reversed(blocks)).split(b"\n")
+    if pos > 0:
+        lines = lines[1:]
+    found = [l.decode("utf-8", "replace").strip() for l in lines if l.strip()]
+    return found[-limit:]
+
+
 def _load_state() -> None:
     """Recover _seq and _prev_hash from the last line of an existing log."""
     global _seq, _prev_hash
     if not LOG_PATH.exists():
         return
     key = _get_key()
-    with open(LOG_PATH, encoding="utf-8") as f:
-        lines = [l.strip() for l in f if l.strip()]
+    lines = _tail_lines(LOG_PATH, 1)
     if not lines:
         return
     last_line = lines[-1]
@@ -123,43 +171,104 @@ def _load_state() -> None:
         pass  # corrupted last line — seq stays at 0, chain breaks on next write
 
 
-def log(event: str, **kwargs) -> None:
+def _write(event: str, **kwargs) -> None:
+    """Append one record. The caller holds _lock."""
     global _seq, _prev_hash
-    key = _get_key()
+    _seq += 1
+    record = {
+        "seq": _seq,
+        "prev": _prev_hash,
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "event": event,
+        **kwargs,
+    }
+    line = _encode(json.dumps(record, separators=(",", ":")), _get_key())
+    _prev_hash = _hash_line(line)
+    with open(LOG_PATH, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
+def _size() -> int:
+    try:
+        return LOG_PATH.stat().st_size
+    except FileNotFoundError:
+        return 0
+
+
+def log(event: str, **kwargs) -> None:
     with _lock:
-        _seq += 1
-        record = {
-            "seq": _seq,
-            "prev": _prev_hash,
-            "ts": datetime.now(timezone.utc).isoformat(),
-            "event": event,
-            **kwargs,
-        }
-        payload = json.dumps(record, separators=(",", ":"))
-        line = _encode(payload, key)
-        _prev_hash = _hash_line(line)
-        with open(LOG_PATH, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        if _MAX_BYTES and _size() >= _MAX_BYTES:
+            try:
+                _rotate("size")
+            except OSError as exc:
+                # An oversized log is better than a missing record.
+                warnings.warn(f"Audit log rotation failed: {exc}", stacklevel=2)
+        _write(event, **kwargs)
+
+
+def _decode_entry(line: str) -> dict:
+    try:
+        return json.loads(_decode(line, _get_key()))
+    except Exception:
+        return {"error": "decryption_failed", "preview": line[:40]}
 
 
 def read_log(limit: int = 500) -> list[dict]:
-    """Decrypt and return the last `limit` records for UI display."""
-    if not LOG_PATH.exists():
-        return []
-    key = _get_key()
+    """Decrypt and return the last `limit` records for UI display.
+
+    Continues into the archive after a size rotation, which nobody asked for
+    and shouldn't empty the page. After an operator's clear it stops at the
+    live file.
+    """
+    entries: list[dict] = []
+    path = LOG_PATH
     with _lock:
-        with open(LOG_PATH, encoding="utf-8") as f:
-            lines = [l.strip() for l in f if l.strip()]
-    entries = []
-    for line in lines[-limit:]:
-        try:
-            entries.append(json.loads(_decode(line, key)))
-        except Exception:
-            entries.append({"error": "decryption_failed", "preview": line[:40]})
+        while len(entries) < limit and path.exists():
+            wanted = limit - len(entries)
+            older = [_decode_entry(l) for l in _tail_lines(path, wanted)]
+            entries = older + entries
+            if not older or len(older) == wanted:
+                break
+            first = older[0]
+            if first.get("event") != "log_rotated" or first.get("trigger") != "size":
+                break
+            # Only the name: archives sit beside the log, wherever that is now.
+            archived = Path(str(first.get("archived", ""))).name
+            if not archived or archived == path.name:
+                break
+            path = LOG_PATH.with_name(archived)
     return entries
 
 
-def rotate_log() -> str:
+def _archive_path() -> Path:
+    """An unused archive name. rename() replaces an existing file, so two
+    rotations in one second must not get the same one."""
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    path = LOG_PATH.with_name(f"audit.{ts}.jsonl")
+    n = 1
+    while path.exists():
+        path = LOG_PATH.with_name(f"audit.{ts}-{n}.jsonl")
+        n += 1
+    return path
+
+
+def _rotate(trigger: str) -> str:
+    """rotate_log()'s body. The caller holds _lock."""
+    global _seq, _prev_hash
+    archive_path = ""
+    chain_from = ""
+    if _size() > 0:
+        archive = _archive_path()
+        LOG_PATH.rename(archive)
+        archive_path = str(archive)
+        chain_from = _prev_hash
+    _seq = 0
+    _prev_hash = chain_from
+    _write("log_rotated", archived=archive_path, trigger=trigger)
+    return archive_path
+
+
+def rotate_log(trigger: str = "operator") -> str:
     """
     Archive the current log and start a new one. The chain spans the
     rotation: the new log's first record carries the archive's final line
@@ -167,23 +276,13 @@ def rotate_log() -> str:
     non-first file would otherwise look identical to (and be indistinguishable
     from) a legitimately fresh log, letting a rotation quietly sever history
     without verify() ever flagging it.
+
+    That first record also names what set it off: "operator" (the clear
+    button) or "size" (log() reaching AUDIT_MAX_BYTES).
     Returns the archive path. Replaces clear_log().
     """
-    global _seq, _prev_hash
     with _lock:
-        archive_path = ""
-        chain_from = _prev_hash
-        if LOG_PATH.exists() and LOG_PATH.stat().st_size > 0:
-            ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            archive = LOG_PATH.with_name(f"audit.{ts}.jsonl")
-            LOG_PATH.rename(archive)
-            archive_path = str(archive)
-        else:
-            chain_from = ""
-        _seq = 0
-        _prev_hash = chain_from
-    log("log_rotated", archived=archive_path)
-    return archive_path
+        return _rotate(trigger)
 
 
 # Recover continuity on import, then record the active mode as the first

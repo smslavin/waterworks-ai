@@ -519,7 +519,7 @@ async def audit_endpoint(request: Request):
 
 @auth.require
 async def audit_clear_endpoint(request: Request):
-    archive = audit.rotate_log()
+    archive = audit.rotate_log(trigger="operator")
     return JSONResponse({"ok": True, "archived": archive})
 
 
