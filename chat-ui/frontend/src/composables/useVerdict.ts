@@ -1,4 +1,4 @@
-import { computed } from 'vue'
+import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { useChatStore, type Verdict } from '@/stores/chat'
 
 const STATUS_KEYS: Record<string, string> = {
@@ -29,13 +29,13 @@ export function analysisOf(content: string, verdict: Verdict | null): string {
  *  The backend parses the FINDINGS/SUMMARY block once and sends it as a
  *  "verdict" event (chat-ui/verdict.py). Each panel used to run its own regex
  *  over the text, and they had drifted apart (gh-25). */
-export function useVerdict(key: string) {
+export function useVerdict(key: MaybeRefOrGetter<string>) {
   const chat = useChatStore()
 
-  const verdict = computed(() => chat.verdict[key] ?? null)
+  const verdict = computed(() => chat.verdict[toValue(key)] ?? null)
 
   /** Everything but the block. */
-  const analysisText = computed(() => analysisOf(chat.content[key] ?? '', verdict.value))
+  const analysisText = computed(() => analysisOf(chat.content[toValue(key)] ?? '', verdict.value))
 
   /** 'normal' | 'anomaly' | 'fault' | 'unknown', for CSS class suffixes. */
   const statusKey = computed(() => statusKeyOf(verdict.value?.status))

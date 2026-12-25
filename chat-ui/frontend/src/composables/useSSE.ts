@@ -1,14 +1,11 @@
 import { onUnmounted } from 'vue'
-import { useChatStore, type Verdict } from '@/stores/chat'
+import { useChatStore, type ChatMessage, type Verdict } from '@/stores/chat'
 import { useUIStore } from '@/stores/ui'
 import { useApprovalStore, type BackendActionProposal } from '@/stores/approval'
 import { useTopologyStore } from '@/stores/topology'
 import { authFetch } from '@/lib/api'
 
-export interface SSEMessage {
-  role: 'user' | 'assistant'
-  content: string
-}
+export type SSEMessage = ChatMessage
 
 export interface SSEOptions {
   mode?: 'single' | 'multi' | 'enterprise'
@@ -44,8 +41,7 @@ export function useSSE() {
       })
 
       if (!resp.ok || !resp.body) {
-        chat.appendToken(key, `*Error ${resp.status}: could not connect to backend.*`)
-        chat.finishStream(key)
+        chat.failStream(key, `*Error ${resp.status}: could not connect to backend.*`)
         return
       }
 
@@ -57,6 +53,8 @@ export function useSSE() {
 
       while (true) {
         const { done, value } = await reader.read()
+        // Stopped: this key may already belong to a newer stream.
+        if (controller.signal.aborted) return
         if (done) break
         buf += decoder.decode(value, { stream: true })
         const lines = buf.split('\n')
@@ -89,8 +87,7 @@ export function useSSE() {
               chat.finishStream(key)
               finished = true
             } else if (evt.type === 'error') {
-              chat.appendToken(key, `\n\n*Error: ${evt.error as string}*`)
-              chat.finishStream(key)
+              chat.failStream(key, `\n\n*Error: ${evt.error as string}*`)
               finished = true
             } else if (evt.type === 'action_proposed') {
               approval.pushFromBackend(evt as unknown as BackendActionProposal)
@@ -102,11 +99,10 @@ export function useSSE() {
       if (!finished) chat.finishStream(key)
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        chat.appendToken(key, '\n\n*Connection error — is the backend running?*')
-        chat.finishStream(key)
+        chat.failStream(key, '\n\n*Connection error — is the backend running?*')
       }
     } finally {
-      delete controllers[key]
+      if (controllers[key] === controller) delete controllers[key]
     }
   }
 

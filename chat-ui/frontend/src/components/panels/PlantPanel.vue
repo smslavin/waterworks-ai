@@ -2,10 +2,12 @@
 import { computed, watch, nextTick, ref } from 'vue'
 import { useUIStore } from '@/stores/ui'
 import { useTopologyStore } from '@/stores/topology'
+import { useAlarmStore } from '@/stores/alarm'
 import { usePanelStream } from '@/composables/usePanelStream'
 import { renderText } from '@/utils/renderText'
 import SpecialistBadges from './SpecialistBadges.vue'
 import PinButton from './PinButton.vue'
+import DiagnoseAgainButton from './DiagnoseAgainButton.vue'
 import PanelHistory from './PanelHistory.vue'
 import { renderInline } from '@/utils/renderText'
 import { visiblePoints, hiddenPointCount } from '@/utils/points'
@@ -14,6 +16,7 @@ export type CrumbLevel = 'plant' | 'region' | 'enterprise'
 
 const ui = useUIStore()
 const topo = useTopologyStore()
+const alarms = useAlarmStore()
 
 // ui.activeSite/activeRegion come from GET /api/site (seeded in App.vue's
 // onMounted; default to 'Waterworks'/'Metro Region' until that resolves —
@@ -32,7 +35,8 @@ const PROMPTS = computed<Record<string, string>>(() => {
   }
 })
 
-const KEY = 'plant'
+// Whose conversation this is: one per breadcrumb level.
+const target = ref<CrumbLevel>('plant')
 const panelTop = ref(0)
 const panelLeft = ref(0)
 const panelMaxHeight = ref(600)
@@ -67,10 +71,19 @@ const chatMode = computed<'single' | 'multi' | 'enterprise'>(() => {
 // complete, usually seconds into a Region/Enterprise turn that can run for
 // minutes. The panel goes straight from skeleton to card.
 const {
-  isStreaming, streamDone, renderedContent, followUpText, analysisExpanded,
-  statusLine, reset, begin, sendFollowUp, history, currentQuestion,
+  streamKey, isStreaming, streamDone, renderedContent, followUpText, analysisExpanded,
+  statusLine, reset, begin, open, sendFollowUp, history, currentQuestion,
   verdict: summary, analysisText, statusKey,
-} = usePanelStream(KEY, () => ({ mode: chatMode.value }))
+} = usePanelStream(
+  () => `plant:${target.value}`,
+  () => ({ mode: chatMode.value }),
+  // Region and enterprise cover plants whose alarms this page never sees.
+  () => (target.value === 'plant' ? alarms.lastRaised(topo.nodes.map(n => n.id)) : 0),
+)
+
+function prompt(): string {
+  return PROMPTS.value[target.value] ?? `Provide a status summary of the ${ui.activeSite} treatment plant.`
+}
 
 const statusText = computed(() => statusLine(`${titleText.value} · complete`))
 
@@ -99,12 +112,14 @@ watch(() => ui.panelPinned, async (pinned) => {
   positionPanel()
 })
 
-watch(() => ui.activePanel, async (panel, prev) => {
+// The level too: Plant to Region changes it while the panel stays open.
+watch([() => ui.activePanel, crumbLevel], async ([panel, level]) => {
   if (panel !== 'plant') return
-  if (prev !== 'plant') reset()
+  if (level !== target.value) reset()
+  target.value = level
   await nextTick()
   positionPanel()
-  begin(PROMPTS.value[crumbLevel.value ?? 'plant'] ?? `Provide a status summary of the ${ui.activeSite} treatment plant.`)
+  if (target.value === level) open(prompt())
 })
 </script>
 
@@ -118,6 +133,7 @@ watch(() => ui.activePanel, async (panel, prev) => {
     @click.stop
   >
     <div class="plant-panel-header">
+      <DiagnoseAgainButton :disabled="isStreaming" @again="begin(prompt())" />
       <PinButton />
       <span class="plant-panel-badge">{{ badgeText }}</span>
       <span class="plant-panel-title">{{ titleText }}</span>
@@ -126,8 +142,9 @@ watch(() => ui.activePanel, async (panel, prev) => {
         <span>{{ statusText }}</span>
       </div>
     </div>
-    <SpecialistBadges :stream-key="KEY" />
-    <div class="panel-scroll">
+    <SpecialistBadges :stream-key="streamKey" />
+    <!-- Keyed: another target starts with its own scroll position and collapsed turns. -->
+    <div :key="streamKey" class="panel-scroll">
       <PanelHistory :turns="history" :current-question="currentQuestion" />
       <!-- Analyzing skeleton — shown until a SUMMARY block is parseable, not
            until the whole response finishes. Region/Enterprise turns fan
@@ -241,7 +258,7 @@ watch(() => ui.activePanel, async (panel, prev) => {
 
 .plant-panel-header {
   position: relative;
-  padding: 14px 40px 12px 18px;
+  padding: 14px 66px 12px 18px;
   border-bottom: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;

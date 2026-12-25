@@ -1,26 +1,40 @@
 <script setup lang="ts">
 import { computed, watch, nextTick, ref } from 'vue'
 import { useUIStore } from '@/stores/ui'
+import { useAlarmStore } from '@/stores/alarm'
+import { useTopologyStore } from '@/stores/topology'
 import { usePanelStream } from '@/composables/usePanelStream'
 import { renderText } from '@/utils/renderText'
 import SpecialistBadges from './SpecialistBadges.vue'
 import PinButton from './PinButton.vue'
+import DiagnoseAgainButton from './DiagnoseAgainButton.vue'
 import PanelHistory from './PanelHistory.vue'
 import { renderInline } from '@/utils/renderText'
 import { visiblePoints, hiddenPointCount } from '@/utils/points'
 
 const ui = useUIStore()
+const topo = useTopologyStore()
+const alarms = useAlarmStore()
 
-const KEY = 'area'
+// Whose conversation this is. Outlives a closed panel, unlike activeArea.
+const target = ref('')
 const panelTop = ref(0)
 const panelLeft = ref(0)
 const panelMaxHeight = ref(600)
 
 const {
-  isStreaming, streamDone, renderedContent, followUpText, analysisExpanded,
-  statusLine, reset, begin, sendFollowUp, history, currentQuestion,
+  streamKey, isStreaming, streamDone, renderedContent, followUpText, analysisExpanded,
+  statusLine, reset, begin, open, sendFollowUp, history, currentQuestion,
   verdict, analysisText, statusKey,
-} = usePanelStream(KEY, () => ({ mode: ui.multiAgent ? 'multi' : 'single' }))
+} = usePanelStream(
+  () => `area:${target.value}`,
+  () => ({ mode: ui.multiAgent ? 'multi' : 'single' }),
+  () => alarms.lastRaised(topo.nodes.filter(n => n.area === target.value).map(n => n.id)),
+)
+
+function prompt(): string {
+  return `Analyze the ${target.value} process area of the Waterworks plant. Use available tools to check all equipment in this area and provide a status summary including any alarms or anomalies.`
+}
 
 const visible = computed(() => ui.activePanel === 'area')
 const statusText = computed(() => statusLine(`${ui.activeArea} area · complete`))
@@ -57,13 +71,14 @@ watch(() => ui.panelPinned, async (pinned) => {
   positionPanel(ui.activeArea)
 })
 
-watch(() => ui.activeArea, async (area, oldArea) => {
+watch(() => ui.activeArea, async (area) => {
   if (!area) return
-  if (oldArea !== area) reset()
+  if (area !== target.value) reset()
+  target.value = area
 
   await nextTick()
   positionPanel(area)
-  begin(`Analyze the ${area} process area of the Waterworks plant. Use available tools to check all equipment in this area and provide a status summary including any alarms or anomalies.`)
+  if (target.value === area) open(prompt())
 })
 watch(summary, () => { showAllPoints.value = false })
 </script>
@@ -78,6 +93,7 @@ watch(summary, () => { showAllPoints.value = false })
     @click.stop
   >
     <div class="area-panel-header">
+      <DiagnoseAgainButton :disabled="isStreaming" @again="begin(prompt())" />
       <PinButton />
       <span class="area-panel-badge">Process Area</span>
       <span class="area-panel-title">{{ ui.activeArea }}</span>
@@ -86,8 +102,9 @@ watch(summary, () => { showAllPoints.value = false })
         <span>{{ statusText }}</span>
       </div>
     </div>
-    <SpecialistBadges :stream-key="KEY" />
-    <div class="panel-scroll">
+    <SpecialistBadges :stream-key="streamKey" />
+    <!-- Keyed: another target starts with its own scroll position and collapsed turns. -->
+    <div :key="streamKey" class="panel-scroll">
       <PanelHistory :turns="history" :current-question="currentQuestion" />
       <!-- Analyzing skeleton while streaming -->
       <div v-if="isStreaming" class="panel-analyzing">
@@ -195,7 +212,7 @@ watch(summary, () => { showAllPoints.value = false })
 
 .area-panel-header {
   position: relative;
-  padding: 12px 40px 10px 14px;
+  padding: 12px 66px 10px 14px;
   border-bottom: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;

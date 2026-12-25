@@ -3,27 +3,37 @@ import { computed, ref, watch, nextTick } from 'vue'
 import { useUIStore } from '@/stores/ui'
 import { useTopologyStore } from '@/stores/topology'
 import { useNodePanel } from '@/composables/useNodePanel'
+import { useAlarmStore } from '@/stores/alarm'
 import { usePanelStream } from '@/composables/usePanelStream'
 import { renderText } from '@/utils/renderText'
 import SaveInsight from './SaveInsight.vue'
 import PinButton from './PinButton.vue'
+import DiagnoseAgainButton from './DiagnoseAgainButton.vue'
 import PanelHistory from './PanelHistory.vue'
 import { renderInline } from '@/utils/renderText'
 import { visiblePoints, hiddenPointCount } from '@/utils/points'
 
 const ui = useUIStore()
 const topo = useTopologyStore()
+const alarms = useAlarmStore()
 const { panelTop, panelLeft, arrowSide, panelMaxHeight, positionPanel } = useNodePanel()
 
 const activeNode = computed(() => ui.activeNodeId ? topo.nodeById(ui.activeNodeId) : null)
+// Whose conversation this is. Outlives a closed panel, unlike activeNodeId.
+const target = ref('')
 const {
-  isStreaming, streamDone, renderedContent, followUpText, analysisExpanded,
-  statusLine, reset, begin, sendFollowUp, history, currentQuestion,
+  streamKey, isStreaming, streamDone, renderedContent, followUpText, analysisExpanded,
+  statusLine, reset, begin, open, sendFollowUp, history, currentQuestion,
   verdict: parsedVerdict, analysisText, statusKey,
-} = usePanelStream('node', () => ({
+} = usePanelStream(() => `node:${target.value}`, () => ({
   mode: ui.multiAgent ? 'multi' : 'single',
   scope: ui.multiAgent ? activeNode.value?.id : undefined,
-}))
+}), () => alarms.lastRaised([target.value]))
+
+function prompt(): string {
+  const node = topo.nodeById(target.value)
+  return `Please diagnose ${target.value} (${node?.equipmentType}) in the ${node?.area} area. Use available tools to check current readings and identify any issues.`
+}
 
 const visible = computed(() => ui.activePanel === 'node')
 const isCritical = computed(() => activeNode.value?.alarmState === 'critical')
@@ -64,13 +74,14 @@ watch(() => ui.activeNodeId, async (newId) => {
   if (!newId) return
 
   classifyOpen.value = false
-  reset()
+  if (newId !== target.value) reset()
+  target.value = newId
 
   await reposition()
 
-  const node = topo.nodeById(newId)
-  if (!node) return
-  begin(`Please diagnose ${node.id} (${node.equipmentType}) in the ${node.area} area. Use available tools to check current readings and identify any issues.`)
+  // Another click may have moved on while this one was placing the panel.
+  if (target.value !== newId || !topo.nodeById(newId)) return
+  open(prompt())
 })
 watch(verdict, () => { showAllPoints.value = false })
 </script>
@@ -93,6 +104,7 @@ watch(verdict, () => { showAllPoints.value = false })
     <div v-if="!ui.panelPinned" class="panel-arrow" :class="{ right: arrowSide === 'right' }" />
 
     <div class="panel-header">
+      <DiagnoseAgainButton :disabled="isStreaming" @again="begin(prompt())" />
       <PinButton />
       <span
         class="panel-badge"
@@ -109,7 +121,8 @@ watch(verdict, () => { showAllPoints.value = false })
       </div>
     </div>
 
-    <div class="panel-scroll">
+    <!-- Keyed: another target starts with its own scroll position and collapsed turns. -->
+    <div :key="streamKey" class="panel-scroll">
       <PanelHistory :turns="history" :current-question="currentQuestion" />
       <!-- Analyzing skeleton while streaming -->
       <div v-if="isStreaming" class="panel-analyzing">
@@ -265,7 +278,7 @@ watch(verdict, () => { showAllPoints.value = false })
 
 .panel-header {
   position: relative;
-  padding: 12px 40px 10px 16px;
+  padding: 12px 66px 10px 16px;
   border-bottom: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;

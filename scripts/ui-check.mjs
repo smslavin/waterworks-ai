@@ -5,6 +5,7 @@
 //
 //   node scripts/ui-check.mjs --fixtures well-formed,follow-up --ask "is flow still dropping?"
 //   node scripts/ui-check.mjs --live --node UV_01 --ask "and power?" --pinned
+//   node scripts/ui-check.mjs --node UV_01 --ask "and power?" --via RawWater_01
 //
 // Fixture mode (default) answers /api/chat with recorded streams from
 // scripts/ui-fixtures/fixtures/<name>.sse, one per turn: no model calls, same
@@ -15,6 +16,10 @@
 // Needs the stack running (./start.sh). Reads WATERWORKS_API_TOKEN from .env,
 // never prints it. Output: logs/ui-check/<timestamp>/turnN.png (whole panel)
 // and turnN-top.png (scrolled to the top).
+//
+// --via <node> (gh-110): after the last turn, open that node and come back.
+// Fails if coming back sends a request; saves via.png and return.png. In
+// fixture mode the detour is answered with the first fixture.
 //
 // Token checks (gh-109), for a stack with the token gate on:
 //   --bare       load /?token=… once, then reload the bare URL and take the
@@ -40,6 +45,7 @@ const { values: opt } = parseArgs({
     live: { type: 'boolean', default: false },
     ask: { type: 'string', multiple: true, default: [] },
     pinned: { type: 'boolean', default: false },
+    via: { type: 'string' },
     bare: { type: 'boolean', default: false },
     'bad-token': { type: 'boolean', default: false },
     out: { type: 'string' },
@@ -96,7 +102,7 @@ await page.addInitScript((pinned) => {
 if (!opt.live) {
   let served = 0
   await page.route('**/api/chat', (route) =>
-    route.fulfill({ status: 200, contentType: 'text/event-stream', body: fixtures[served++] }))
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: fixtures[served++] ?? fixtures[0] }))
 }
 
 // Gated routes the page calls on every load: a 200 from each after the bare
@@ -150,6 +156,23 @@ for (let n = 1; n <= turns; n++) {
   await page.locator('#node-panel .panel-scroll').evaluate((el) => { el.scrollTop = 0 })
   await page.locator('#node-panel').screenshot({ path: path.join(out, `turn${n}-top.png`) })
   log(`turn ${n} done`)
+}
+
+if (opt.via) {
+  const chats = () => page.evaluate(() => window.__chat.length)
+  // Dispatched, not clicked: a floating panel can cover the other node.
+  const open = (id) => page.locator(`[data-id="${id}"]`).first().dispatchEvent('click')
+  const shot = (name) => page.locator('#node-panel').screenshot({ path: path.join(out, `${name}.png`) })
+  await open(opt.via)
+  await page.waitForFunction((k) => window.__chat[k]?.done, turns, { timeout: 300_000 })
+  await page.locator('#node-panel .panel-status.done').waitFor({ timeout: 60_000 })
+  await shot('via')
+  const before = await chats()
+  await open(opt.node)
+  await page.waitForTimeout(1000)
+  await shot('return')
+  if (await chats() !== before) throw new Error(`returning to ${opt.node} sent a new request`)
+  log(`${opt.node} → ${opt.via} → ${opt.node}: kept, no new request`)
 }
 
 const leaked = opt.bare && tokenInUrl()

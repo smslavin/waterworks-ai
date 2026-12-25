@@ -1,6 +1,6 @@
 # Plan: Keep each target's panel conversation when switching away and back
 
-Issue: #110 · Status: accepted · Accepted: 2026-12-25
+Issue: #110 · Status: done · Accepted: 2026-12-25
 
 ## Intent
 Switching from UV_01 to RawWater_01 and back re-runs UV_01's diagnosis. Within one page
@@ -75,3 +75,9 @@ Also `scripts/ui-check.mjs` (a switch-away-and-back step) and `chat-ui/static/` 
 - Browser: `ui-check.mjs` screenshots of UV_01 → RawWater_01 → UV_01, floating and pinned.
 
 ## Changes during build
+- `useSSE.ts` also changed. A stopped stream now writes nothing more and can't remove a newer stream's controller, and failures are flagged so a first diagnosis that failed is retried on return instead of showing its error again.
+- A warning that turns critical now updates the alarm already in the strip. It used to stay "warning" there while its node turned red; telling "more severe" from "repeated" needed the current severity.
+- Collapsed turns and scroll position reset by keying the panel's scroll area on the target, not by a prop on `PanelHistory`.
+- The button is its own component, `DiagnoseAgainButton.vue`, and the age label its own function, `utils/agoLabel.ts`. New panel tests are in `PanelReturn.test.ts`; every existing test passes unchanged.
+- `README.md` gained a sentence on returning to a target.
+- Browser check ran against `vite preview` with recorded streams, floating and pinned. Not run against the live stack.
