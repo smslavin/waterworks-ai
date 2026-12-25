@@ -158,7 +158,7 @@ This is the single-plant view. For the full picture — multi-agent fan-out, rea
   cargo install mqtt-mcp
   cargo install opcua-mcp
   ```
-  Make sure `~/.cargo/bin` is on your `PATH` (rustup adds this automatically; Homebrew-installed Rust may not — `cargo install` warns if it's missing). The aggregator spawns these as subprocesses by name, so they need to resolve on `PATH`. Version 1.0.5 or later is required: older binaries declare no MCP tool annotations, and chat-ui then hides their tools from models. Re-run the same commands to upgrade, one crate per command (`cargo install mqtt-mcp opcua-mcp` sometimes upgrades only the first), and check the result with `cargo install --list`.
+  Make sure `~/.cargo/bin` is on your `PATH` (rustup adds this automatically; Homebrew-installed Rust may not — `cargo install` warns if it's missing). The aggregator spawns these as subprocesses by name, so they need to resolve on `PATH`. Version 1.0.5 or later is required: older binaries declare no MCP tool annotations, and chat-ui then hides their tools from models. Use 1.0.8 or later: with older mqtt-mcp versions, a topology discovery can disconnect chat-ui from the broker, and old retained values read as `good`. Re-run the same commands to upgrade, one crate per command (`cargo install mqtt-mcp opcua-mcp` sometimes upgrades only the first), and check the result with `cargo install --list`.
 - **Anthropic API key** — or a local [Ollama](https://ollama.com) installation
 - Each service depends on [fieldworks-core](https://pypi.org/project/fieldworks-core/) (`pip install fieldworks-core`), pulled in automatically via `requirements.txt`
 
