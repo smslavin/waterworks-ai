@@ -23,6 +23,7 @@ Environment:
 
 import asyncio
 import dataclasses
+import functools
 import json
 import logging
 import os
@@ -44,6 +45,7 @@ setup_logging(__file__, "memory_mcp")
 logger = logging.getLogger(__name__)
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 import topology as _topo_loader
@@ -102,6 +104,20 @@ def _dump(obj) -> str:
     return json.dumps(
         obj, default=lambda x: x.isoformat() if hasattr(x, "isoformat") else str(x)
     )
+
+
+def _explain_unknown(tool):
+    """Tell the caller which unit, fault mode or incident isn't in the graph.
+    MCPServer hides the message of any exception but ToolError."""
+
+    @functools.wraps(tool)
+    def wrapped(*args, **kwargs):
+        try:
+            return tool(*args, **kwargs)
+        except LookupError as exc:
+            raise ToolError(str(exc)) from exc
+
+    return wrapped
 
 
 def _maybe_seed_from_topology() -> None:
@@ -181,8 +197,10 @@ def get_specialist_context(area_id: str) -> str:
 
 
 @mcp.tool(annotations=_READ)
+@_explain_unknown
 def get_equipment_history(equipment_id: str) -> str:
-    """Past incidents, observations, and operator decision patterns for one equipment instance."""
+    """Past incidents, observations, and operator decision patterns for one unit.
+    equipment_id: the unit's ID or name. An unknown unit is an error."""
     return _dump(graph.get_equipment_history(equipment_id))
 
 
@@ -211,6 +229,7 @@ def query_graph(cypher: str) -> str:
 
 
 @mcp.tool(annotations=_WRITE)
+@_explain_unknown
 def record_incident(
     session_id: str,
     equipment_id: str,
@@ -220,6 +239,7 @@ def record_incident(
     fault_mode_id: str = "",
 ) -> str:
     """Write a diagnostic incident to LadybugDB.
+    equipment_id: the unit's ID or name. An unknown unit is an error.
     status: normal | anomaly_detected | fault_detected
     fault_mode_id: optional; links Incident to a FaultMode node.
     """
@@ -235,6 +255,7 @@ def record_incident(
 
 
 @mcp.tool(annotations=_WRITE)
+@_explain_unknown
 def record_observation(
     session_id: str,
     equipment_id: str,
@@ -242,7 +263,8 @@ def record_observation(
     confidence: float,
     specialist: str,
 ) -> str:
-    """Write a specialist observation that should persist across sessions."""
+    """Write a specialist observation that should persist across sessions.
+    equipment_id: the unit's ID or name. An unknown unit is an error."""
     obs_id = graph.record_observation(
         session_id, equipment_id, text, confidence, specialist
     )
@@ -250,6 +272,7 @@ def record_observation(
 
 
 @mcp.tool(annotations=_WRITE)
+@_explain_unknown
 def link_incident_precedes(
     incident_a_id: str, incident_b_id: str, hours_apart: float
 ) -> str:

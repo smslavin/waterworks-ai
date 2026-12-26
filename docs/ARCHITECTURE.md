@@ -151,7 +151,10 @@ model-provider dependency. The orchestrator writes its own audit log,
    answer `list_incidents`/`query_history`/etc.
 8. **Findings that matter beyond one session** are written to
    `memory-mcp`: a diagnosed incident becomes a LadybugDB `Incident` node
-   (`memory__record_incident`), and confident findings are appended to
+   (`memory__record_incident`) on each unit the diagnosis names,
+   because a specialist answers for a whole area and its text is usually about
+   one or two units. The Historian reads them back with
+   `memory__get_equipment_history`. Confident findings are appended to
    that specialist's own long-lived memory file
    (`memory__append_specialist_memory`), which gets prepended to that
    specialist's system prompt on its *next* invocation — this is the only

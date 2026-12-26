@@ -1,6 +1,6 @@
 # Plan: Link incidents to the units they name
 
-Issue: #137 · Status: accepted · Accepted: 2026-12-26
+Issue: #137 · Status: done · Accepted: 2026-12-26
 
 ## Intent
 No unit has an incident history: 1,886 incidents here and 1,013 in Eastside are linked to nothing.
@@ -99,3 +99,19 @@ graph's own unit counts. It links one copy to each unit of that area that the te
 - `scripts/verify.sh` ends with `VERIFY OK`.
 
 ## Changes during build
+- **New incidents use the whole answer, not only the saved end** (decision 1). In 12 live runs the
+  end named the faulty pump in 6, and the whole answer in all 12. The end is still what is saved.
+  Existing incidents have only the end.
+- **memory-mcp says which unit is unknown.** MCPServer hides the message of any exception but
+  `ToolError`, so the log would have said only "Error executing tool record_incident".
+- **The Historian's prompt needed more than a mention of the tool.** It used the history in 0 of 6
+  runs of "Has RawWater_01 had this problem before?" and asked for details instead. It now knows it
+  gets no reply, looks up a named unit's incidents, and always queries the last hour. Status comes
+  from the newest trend data only: without that rule, a healthy pump was "Fault Detected" in 8 of 8.
+- **The repair opens the database directly**, not with `GraphClient`, which has no read-only mode and
+  no `close()`. It copies the database only if there is something to link.
+- Whole names only, so one link fewer here: 445. Left because the unit isn't named: 1,240.
+- The live check ran without InfluxDB (Docker was off): real models, simulator, aggregator and
+  memory-mcp on a copy of the repaired graph, with made-up trend data.
+- **A risk that stays:** in 1 of 8 diagnoses of a pump without a fault, Cascade said "Anomaly
+  Detected" partly because of its history.

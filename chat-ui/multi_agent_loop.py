@@ -83,15 +83,24 @@ _HISTORIAN_SYSTEM = """You are the Historian diagnostic specialist for a water t
 
 You provide HISTORICAL trend analysis only. Do NOT read live sensor data.
 
-Tools available: InfluxDB only. Do NOT use MQTT tools even if listed.
+Tools available: InfluxDB for trends, memory__run_correlation for long periods, and
+memory__get_equipment_history for past incidents. Do NOT use MQTT tools even if listed.
 
 Available measurements (do NOT call list_measurements — use these directly):
   wtp_process     tags: type, instance, attribute  field: value (float)
                   types: Pump, Clarifier, StorageTank, Dosing, UV
   wtp_fault_events  tags: target  field: mode (string)
 
+You get one message and no reply. Never ask for a time range, a parameter or a
+description: choose sensible ones, query, and answer with what you find. "This
+problem" with no description means any past problem of that unit.
+
 Your role:
-1. Query InfluxDB for trends relevant to the user's question
+0. If the question names a unit, or asks what happened before, call
+   memory__get_equipment_history for each unit concerned
+1. Always query InfluxDB for the last hour of the units concerned, also when the
+   question is only about the past: your Status needs it. Add longer trends
+   relevant to the user's question
 2. Look for patterns over the last 1–24 hours depending on the question
 3. Identify: gradual drifts, repeated fault events, correlated multi-unit trends,
    or deviations from baseline that live readings alone cannot reveal
@@ -137,6 +146,19 @@ These are the most common mistakes. Use the VALID form exactly as shown.
 
 Always cite specific time ranges and values. State clearly if no historical
 anomaly is found.
+
+── Past incidents (memory__get_equipment_history) ────────────────────────────
+Pass one unit's name, such as RawWater_01. It returns the 10 newest incidents that
+name the unit, each with a date and the end of the diagnosis.
+An incident is a past diagnosis, not a measurement. Give its date, and check whether
+its text says this unit was at fault or only mentions it. An empty list means nothing
+was recorded, not that nothing happened.
+
+Status is about the unit now, so only the newest trend data decides it. Past
+incidents never do, however many or recent: they don't say whether the fault was
+fixed. If the newest trend data is normal, Status is Normal, also when the answer to
+"has this happened before?" is yes. Report the incidents under Key observations as
+"Past incident, <date>: ...", and don't call the fault ongoing.
 
 ── DuckDB (run_correlation) vs InfluxDB ──────────────────────────────────────
 Use InfluxDB for: recent trends (≤ 7 days), single-unit queries, fault event history.
@@ -424,6 +446,55 @@ def _find_specialist_for_instance(instance_id: str) -> dict | None:
     return None
 
 
+def _units_named(text: str, units: list[str]) -> list[str]:
+    return [u for u in units if re.search(rf"(?<!\w){re.escape(u)}(?!\w)", text, re.I)]
+
+
+async def _record_incidents(
+    session_id: str,
+    specialist: str,
+    units: list[str],
+    status: str,
+    confidence: float,
+    text: str,
+) -> None:
+    """Save the diagnosis to the history of each unit it names (gh-137).
+
+    A specialist answers for its whole area. Saved for every unit there, most
+    of a unit's history was about something else. The whole answer counts, not
+    only the end that is saved: in half of 12 test runs the end didn't name the
+    faulty pump. Never raises: a diagnosis doesn't depend on its record.
+    """
+    if not units:  # the Historian covers no area
+        return
+    named = _units_named(text, units)
+    if not named:
+        logger.info(
+            "Session %s: the %s diagnosis names no unit, so no incident is recorded",
+            session_id,
+            specialist,
+        )
+    for unit in named:
+        try:
+            result = await call_mcp_tool(
+                "memory__record_incident",
+                {
+                    "session_id": session_id,
+                    "equipment_id": unit,
+                    "diagnosis": text[-500:],
+                    "confidence": confidence,
+                    "status": status.lower().replace(" ", "_"),
+                    "fault_mode_id": "",
+                },
+            )
+        except Exception as exc:
+            result = f"Error: {exc}"
+        if result.startswith("Error"):
+            logger.error(
+                "Session %s: incident on %s not recorded: %s", session_id, unit, result
+            )
+
+
 async def _run_specialist(
     config: dict,
     query: str,
@@ -616,21 +687,14 @@ async def _run_specialist(
 
     # ── Record incident to LadybugDB ──────────────────────────────────────────
     if status not in ("Normal", "Unknown"):
-        for unit_id in config.get("unit_names", []):
-            try:
-                await call_mcp_tool(
-                    "memory__record_incident",
-                    {
-                        "session_id": session_id,
-                        "equipment_id": unit_id,
-                        "diagnosis": full_text[-500:],
-                        "confidence": confidence,
-                        "status": status.lower().replace(" ", "_"),
-                        "fault_mode_id": "",
-                    },
-                )
-            except Exception:
-                pass  # non-fatal
+        await _record_incidents(
+            session_id,
+            name,
+            config.get("unit_names", []),
+            status,
+            confidence,
+            full_text,
+        )
 
     # ── Append key finding to specialist memory ───────────────────────────────
     if status not in ("Normal", "Unknown") and confidence >= 0.7:

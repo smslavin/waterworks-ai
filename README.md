@@ -773,10 +773,10 @@ cd enterprise/orchestrator       && uv run python backend.py  # :8020
 **At session start** — each specialist's system prompt is prepended with their accumulated memory file, if one exists. A specialist who has seen cavitation on RawWater_01 twice before enters the session knowing it.
 
 **At session end** — for each non-normal finding:
-- An `Incident` node is written to LadybugDB linked to the equipment instance and the session ID.
+- An `Incident` node is written to LadybugDB for each unit the diagnosis names, linked to that unit and carrying the session ID. A diagnosis that names no unit ("MQTT broker unavailable") records none; `chat-ui`'s log says so.
 - If confidence ≥ 0.7, a timestamped entry is appended to the specialist's memory file.
 
-**The Historian specialist** uses `run_correlation` against DuckDB for long-horizon analytical queries — "how often has RawWater_01 pressure dropped below 5 bar in the last 90 days?" — without re-reading raw time series through InfluxDB MCP. DuckDB is a materialized copy synced from InfluxDB on a schedule (`DUCKDB_SYNC_INTERVAL`, default 1 hour); Historian's system prompt directs it to use InfluxDB directly for anything from the last hour. Historian has read-only access to memory tools — write tools are intentionally excluded and handled by the session coordinator.
+**The Historian specialist** uses `run_correlation` against DuckDB for long-horizon analytical queries — "how often has RawWater_01 pressure dropped below 5 bar in the last 90 days?" — without re-reading raw time series through InfluxDB MCP. DuckDB is a materialized copy synced from InfluxDB on a schedule (`DUCKDB_SYNC_INTERVAL`, default 1 hour); Historian's system prompt directs it to use InfluxDB directly for anything from the last hour. It answers "has this happened before?" from `get_equipment_history`, the 10 newest incidents that name a unit. Historian has read-only access to memory tools — write tools are intentionally excluded and handled by the session coordinator.
 
 ### Graph schema
 
@@ -792,7 +792,19 @@ v1 scope: text and text-layer PDFs only — scanned/image-only PDFs and CAD/imag
 
 ### Graceful degradation
 
-All three memory calls in `multi_agent_loop.py` are wrapped in `try/except`. If `memory-mcp` is unavailable, diagnostic sessions continue normally — specialists just don't receive prior-session context and incidents are not recorded.
+All three memory calls in `multi_agent_loop.py` are wrapped in `try/except`. If `memory-mcp` is unavailable, diagnostic sessions continue normally — specialists just don't receive prior-session context, and incidents are not recorded. `chat-ui`'s log names each session and unit it couldn't record.
+
+### Linking incidents from before v3.10.0
+
+Older versions saved incidents without linking them to a unit, so every history was empty. To link the ones that name a unit, stop the stack and run this in each plant's checkout:
+
+```bash
+cd memory-mcp
+uv run python link_incidents.py           # shows what it would link
+uv run python link_incidents.py --apply   # copies the database, then links
+```
+
+It never edits or deletes an incident, and a second run adds nothing.
 
 ### Memory MCP tools
 
@@ -874,6 +886,7 @@ waterworks-ai/
 │   ├── server.py           Instantiates GraphClient/AnalyticalClient/KnowledgeClient/SpecialistMemory
 │   │                         from fieldworks-core; tool definitions; lifespan seed/ingest hooks
 │   ├── topology.py         Loader for topology.yaml (memory-mcp layer)
+│   ├── link_incidents.py   One-time repair: links old incidents to their units
 │   └── requirements.txt
 ├── chat-ui/                Starlette/SSE backend + Vue 3 frontend
 │   ├── backend.py          Routes: /api/chat, /api/health, /api/fault, /api/action/respond, /api/push/*
