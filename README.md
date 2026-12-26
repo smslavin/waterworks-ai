@@ -957,3 +957,7 @@ waterworks-ai/
 **Add an MCP server:** give every tool `annotations=` (read-only, non-destructive write, or destructive; see `control-mcp/server.py`). An unannotated or destructive tool is never offered to a model. Then add an entry to `mcp-aggregator/backends.json`. The aggregator discovers and prefixes its tools at startup and keeps retrying a backend that isn't up yet; chat-ui picks up late tools through `tools/list_changed`. Use the management API (`POST /backends`, SSE/HTTP backends only) to add backends at runtime without a restart.
 
 **Add a Grafana dashboard:** drop a JSON dashboard file into `docker/grafana/provisioning/dashboards/` and add a dashboards provisioning YAML alongside it.
+
+## Releasing
+
+`VERSION` holds the number of the latest release. To make a new one, open a PR that changes it, merge it, then create the GitHub release with the tag `v<VERSION>` on `main`. The release workflow fails if the tag and the file differ.
