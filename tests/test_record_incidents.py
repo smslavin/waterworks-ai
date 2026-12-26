@@ -1,90 +1,189 @@
-"""An incident is recorded for the units its diagnosis names (gh-137).
+"""An incident is recorded on the units a finding is about (gh-137, gh-141).
 
-Each specialist used to record one copy per unit in its area, whatever the
-text said, and nobody saw a recording fail.
+Each specialist answers for its whole area. Its finding lists the affected
+units; the text also names the healthy ones, so it doesn't decide.
 """
 
 import asyncio
 import logging
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 import pytest
+from fieldworks.agents import specialist_question
 
 import multi_agent_loop
 
-UNITS = ["RawWater_01", "RawWater_02"]
+QUESTION = "Please diagnose RawWater_01."
+
+
+def _answer(status="Fault Detected", units="UV_01", confidence=0.9):
+    line = "" if units is None else f"Affected units: {units}\n"
+    return (
+        "UV_01 intensity is 8%. UV_02 and Clarifier_01 are within limits.\n\n"
+        f"FINDINGS:\nStatus: {status}\nConfidence: {confidence}\n{line}"
+        "Key observations:\n- UV_01 lamp failure; UV_02 is healthy"
+    )
+
+
+class _Model:
+    """A specialist model that gives one answer, without calling a tool."""
+
+    def __init__(self, text):
+        self.text, self.asked = text, []
+        self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self._stream))
+
+    @asynccontextmanager
+    async def _stream(self, **kwargs):
+        self.asked.append(kwargs["messages"][0]["content"])
+
+        async def text():
+            yield self.text
+
+        async def final():
+            usage = dict.fromkeys(
+                (
+                    "input_tokens",
+                    "output_tokens",
+                    "cache_creation_input_tokens",
+                    "cache_read_input_tokens",
+                ),
+                1,
+            )
+            return SimpleNamespace(
+                stop_reason="end_turn",
+                content=[SimpleNamespace(type="text", text=self.text)],
+                usage=SimpleNamespace(**usage),
+            )
+
+        yield SimpleNamespace(text_stream=text(), get_final_message=final)
 
 
 @pytest.fixture
-def record(monkeypatch):
-    """Records a diagnosis for the intake units; returns the calls made."""
+def diagnose(monkeypatch):
+    """Runs one specialist on a fixed answer."""
 
-    def run(text, reply='{"incident_id": "i1"}'):
+    def run(text, specialist="treatment", reply='{"incident_id": "i1"}'):
         calls = []
 
         async def call(tool, args):
             calls.append((tool, args))
+            if tool == "memory__get_specialist_memory":
+                return ""
             if isinstance(reply, Exception):
                 raise reply
             return reply
 
         monkeypatch.setattr(multi_agent_loop, "call_mcp_tool", call)
+        monkeypatch.setattr(multi_agent_loop.metrics, "log_turn", lambda **k: None)
+        model, queue = _Model(text), asyncio.Queue()
+        config = next(
+            s for s in multi_agent_loop.SPECIALISTS if s["name"] == specialist
+        )
         asyncio.run(
-            multi_agent_loop._record_incidents(
-                "s1", "intake", UNITS, "Fault Detected", 0.9, text
+            multi_agent_loop._run_specialist(
+                config, QUESTION, model, [], "s1", "m", queue, []
             )
         )
-        return calls
+        events = []
+        while not queue.empty():
+            events.append(queue.get_nowait())
+        return SimpleNamespace(
+            incidents=[a for t, a in calls if t == "memory__record_incident"],
+            memory=[a for t, a in calls if t == "memory__append_specialist_memory"],
+            done=next(e for e in events if e and e["type"] == "specialist_done"),
+            asked=model.asked[0],
+        )
 
     return run
 
 
-def test_only_the_named_unit_gets_the_incident(record):
-    [(tool, args)] = record("**rawwater_01** has lost suction.")
-    assert tool == "memory__record_incident"
-    assert args == {
-        "session_id": "s1",
-        "equipment_id": "RawWater_01",
-        "diagnosis": "**rawwater_01** has lost suction.",
-        "confidence": 0.9,
-        "status": "fault_detected",
-        "fault_mode_id": "",
-    }
-
-
-def test_every_named_unit_gets_one(record):
-    calls = record("RawWater_01 is down; RawWater_02 carries the load.")
-    assert [args["equipment_id"] for _, args in calls] == UNITS
-
-
-def test_a_longer_name_is_another_unit(record):
-    assert record("RawWater_011 is down.") == []
-
-
-def test_the_whole_answer_counts_and_its_end_is_saved(record):
-    # Specialists often close with "the pump", having named it above.
-    [(_, args)] = record("RawWater_01 is down. " + "x" * 500)
-    assert args["equipment_id"] == "RawWater_01"
-    assert args["diagnosis"] == "x" * 500
-
-
-def test_a_diagnosis_that_names_no_unit_is_logged_not_recorded(record, caplog):
-    caplog.set_level(logging.INFO)
-    assert record("The MQTT broker is unavailable.") == []
-    [line] = [r.getMessage() for r in caplog.records if "s1" in r.getMessage()]
-    assert "intake" in line and "no unit" in line
+def test_only_the_affected_unit_gets_the_incident(diagnose):
+    text = _answer()
+    ran = diagnose(text)
+    assert ran.incidents == [
+        {
+            "session_id": "s1",
+            "equipment_id": "UV_01",
+            "diagnosis": text[-500:],
+            "confidence": 0.9,
+            "status": "fault_detected",
+            "fault_mode_id": "",
+        }
+    ]
+    assert ran.done["units"] == ["UV_01"]
 
 
 @pytest.mark.parametrize(
-    "reply", ["Error: no unit in the graph is called 'RawWater_01'", OSError("gone")]
+    "units, expected",
+    [
+        ("UV_01, Clarifier_01", ["UV_01", "Clarifier_01"]),
+        ("uv_01", ["UV_01"]),
+        ("uv_1", ["UV_01"]),  # its topology.yaml ID
+        ("UV_01, uv_1", ["UV_01"]),
+    ],
+)
+def test_units_are_matched_by_name_or_id(diagnose, units, expected):
+    ran = diagnose(_answer(units=units))
+    assert [i["equipment_id"] for i in ran.incidents] == expected
+    assert ran.done["units"] == expected
+
+
+@pytest.mark.parametrize("other", ["RawWater_01", "the lamp"])
+def test_a_unit_outside_the_area_is_dropped_and_logged(diagnose, caplog, other):
+    ran = diagnose(_answer(units=f"{other}, UV_01"))
+    assert [i["equipment_id"] for i in ran.incidents] == ["UV_01"]
+    [line] = [r.getMessage() for r in caplog.records if other in r.getMessage()]
+    assert "s1" in line and "treatment" in line
+
+
+@pytest.mark.parametrize("units", [None, "none", "RawWater_01"])
+def test_without_affected_units_nothing_is_recorded(diagnose, caplog, units):
+    ran = diagnose(_answer(units=units))
+    assert ran.incidents == []
+    assert ran.done["units"] == []
+    lines = [r.getMessage() for r in caplog.records]
+    assert any("s1" in m and "no incident" in m for m in lines)
+
+
+def test_a_normal_finding_records_nothing(diagnose, caplog):
+    ran = diagnose(_answer("Normal", "UV_01"))
+    assert ran.incidents == ran.memory == ran.done["units"] == []
+    assert not [r for r in caplog.records if "no incident" in r.getMessage()]
+
+
+def test_the_memory_entry_names_only_the_affected_units(diagnose):
+    [entry] = diagnose(_answer()).memory
+    assert entry["content"].startswith("Session s1: Fault Detected on UV_01. ")
+    [entry] = diagnose(_answer(units=None)).memory
+    assert "Fault Detected, affected units not given. " in entry["content"]
+
+
+@pytest.mark.parametrize(
+    "reply", ["Error: no unit in the graph is called 'UV_01'", OSError("gone")]
 )
 def test_a_failed_recording_is_logged_and_the_next_unit_still_tried(
-    record, caplog, reply
+    diagnose, caplog, reply
 ):
-    assert len(record("RawWater_01 and RawWater_02 are down.", reply)) == 2
-    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    caplog.set_level(logging.ERROR)
+    ran = diagnose(_answer(units="UV_01, UV_02"), reply=reply)
+    assert len(ran.incidents) == 2
+    errors = [r.getMessage() for r in caplog.records if "not recorded" in r.message]
     assert len(errors) == 2
-    assert "s1" in errors[0] and "RawWater_01" in errors[0]
-    assert str(reply) in errors[0]
+    assert "s1" in errors[0] and "UV_01" in errors[0] and str(reply) in errors[0]
+
+
+def test_an_area_specialist_is_told_its_part_and_the_historian_is_not(diagnose):
+    part = specialist_question(QUESTION, "treatment", multi_agent_loop._topology)
+    assert diagnose(_answer()).asked.startswith(part)
+    asked = diagnose(_answer(units="none"), "historian").asked
+    assert asked.startswith(QUESTION) and "goes to every Specialist" not in asked
+
+
+def test_the_historian_records_nothing(diagnose, caplog):
+    ran = diagnose(_answer(), "historian")
+    assert ran.incidents == [] and ran.done["units"] == []
+    assert not [r for r in caplog.records if "no incident" in r.getMessage()]
 
 
 def test_the_historian_is_told_about_the_incident_history():
