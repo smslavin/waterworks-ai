@@ -24,10 +24,15 @@ way this file does below).
 """
 
 import importlib.util
+import os
+import shlex
 import sys
 from pathlib import Path
 
 import pytest
+import yaml
+
+import claude_loop
 
 _TB_DIR = Path(__file__).parent.parent / "topology-builder"
 if str(_TB_DIR) not in sys.path:
@@ -173,3 +178,116 @@ def test_run_discovery_still_reports_complete_on_real_success(monkeypatch):
     assert session["stats"]["topics_seen"] == 1
     assert session["status"] == "complete"
     assert session["error"] is None
+
+
+# ── Through a real MCP session (gh-132) ────────────────────────────────────
+#
+# The MCP client wraps whatever is raised inside its session in an
+# ExceptionGroup, so the tests above, which replace discover_mqtt_topics(),
+# never saw "unhandled errors in a TaskGroup" replace the adapter's message.
+
+
+@pytest.fixture
+def adapters(tmp_path, monkeypatch):
+    """Put stand-ins for the adapters first on PATH: adapters(mqtt=mode, opcua=mode)."""
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    fake = Path(__file__).parent / "fake_opcua_adapter.py"
+
+    def install(**modes):
+        for protocol, mode in modes.items():
+            # A shell wrapper, because a "#!" line can't hold a path with a space.
+            script = tmp_path / f"{protocol}-mcp"
+            command = shlex.join([sys.executable, str(fake), mode])
+            script.write_text(f"#!/bin/sh\nexec {command}\n")
+            script.chmod(0o755)
+
+    return install
+
+
+def _discover(opcua_url=None):
+    """Run a whole discovery and return what get_discovery_progress says."""
+    discovery_id = _fresh_session()
+    asyncio.run(
+        server._run_discovery(
+            discovery_id, "localhost:1883", opcua_url, "water-treatment-municipal"
+        )
+    )
+    return asyncio.run(server.get_discovery_progress(discovery_id))
+
+
+_OPCUA_URL = "opc.tcp://localhost:4840"
+_FAILURES = [
+    ("refused", "Connection refused (os error 61)"),
+    ("lost", "closed the connection"),
+    ("exits", "Connection closed"),
+]
+
+
+@pytest.mark.parametrize("mode, message", _FAILURES)
+def test_an_mqtt_failure_gives_the_adapters_message(adapters, mode, message):
+    adapters(mqtt=mode)
+    progress = _discover()
+    assert progress["status"] == "error"
+    assert message in progress["error"]
+    assert "TaskGroup" not in progress["error"]
+
+
+@pytest.mark.parametrize("mode, message", _FAILURES)
+def test_an_opcua_failure_gives_the_adapters_message(adapters, mode, message):
+    adapters(mqtt="complete", opcua=mode)
+    progress = _discover(_OPCUA_URL)
+    assert message in progress["stats"]["opcua_error"]
+    assert "TaskGroup" not in progress["stats"]["opcua_error"]
+    # The MQTT results still stand.
+    assert progress["status"] == "complete"
+    assert progress["error"] is None
+    assert progress["instances"]
+
+
+def test_a_complete_crawl_has_no_problems(adapters):
+    adapters(mqtt="complete", opcua="complete")
+    progress = _discover(_OPCUA_URL)
+    assert progress["status"] == "complete"
+    assert "opcua_error" not in progress["stats"]
+    assert progress.get("problems") == []
+    preview = asyncio.run(server.preview_discovered_topology("d1"))
+    assert "problems" not in yaml.safe_load(preview)
+    assert "opcua_error" not in yaml.safe_load(preview)
+
+
+def test_a_partial_crawl_names_what_it_missed(adapters):
+    adapters(mqtt="complete", opcua="partial")
+    progress = _discover(_OPCUA_URL)
+    assert progress["status"] == "complete"
+    problems = progress.get("problems") or []
+    # The first 20 of 26, then a line for the rest.
+    assert len(problems) == 21
+    assert problems[0].startswith("Objects/Locked00: ")
+    assert "BadUserAccessDenied" in problems[0]
+    assert "6 more" in problems[-1]
+    assert "preview_discovered_topology" in problems[-1]
+
+
+def test_the_preview_lists_every_problem(adapters):
+    adapters(mqtt="complete", opcua="partial")
+    _discover(_OPCUA_URL)
+    doc = yaml.safe_load(asyncio.run(server.preview_discovered_topology("d1")))
+    problems = doc.get("problems") or []
+    assert len(problems) == 26
+    assert problems[-1].startswith("Objects/Locked25: ")
+
+
+def test_the_preview_says_when_opcua_failed(adapters):
+    adapters(mqtt="complete", opcua="refused")
+    _discover(_OPCUA_URL)
+    doc = yaml.safe_load(asyncio.run(server.preview_discovered_topology("d1")))
+    assert "Connection refused" in (doc.get("opcua_error") or "")
+
+
+def test_the_assistant_is_told_to_report_missing_tags():
+    for text in (
+        server.get_discovery_progress.__doc__,
+        claude_loop.build_system_prompt("Process units: none", ""),
+    ):
+        assert "stats.opcua_error" in text
+        assert "problems" in text

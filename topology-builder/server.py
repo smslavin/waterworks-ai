@@ -57,6 +57,8 @@ _tasks: set[asyncio.Task] = set()
 _SESSION_TTL_S = float(os.environ.get("TOPOLOGY_SESSION_TTL", 3600))
 # Also the cap on concurrent discoveries: each one spawns an adapter process.
 _MAX_SESSIONS = int(os.environ.get("TOPOLOGY_MAX_SESSIONS", 20))
+# A server that refuses most folders would otherwise fill the model's context.
+_MAX_PROBLEMS_SHOWN = 20
 
 
 def _get_session(discovery_id: str) -> dict | None:
@@ -115,6 +117,7 @@ async def start_discovery(
         "opcua_url": opcua_url,
         "instances": [],
         "stats": {"topics_seen": 0, "instances_found": 0},
+        "problems": [],
         "error": None,
         "last_used": time.monotonic(),
     }
@@ -136,6 +139,11 @@ async def get_discovery_progress(discovery_id: str) -> dict:
     Returns current discovery results for a given discovery_id.
     status: 'running' | 'complete' | 'error'
     instances: list of discovered equipment instances with confidence levels.
+    problems: OPC-UA folders that couldn't be read in full, one line each.
+    stats.opcua_error: why the OPC-UA crawl failed; the instances are then from
+    MQTT only.
+    If either is present, tags are missing from the results. Say so and name
+    what is missing, even though status is 'complete'.
     When status is 'complete', present the topology summary to the operator and
     tell them to review the graph and click 'Commit to DB' when satisfied.
     Do NOT claim that the topology has been committed or saved — only the operator
@@ -148,8 +156,18 @@ async def get_discovery_progress(discovery_id: str) -> dict:
         "status": session["status"],
         "instances": session["instances"],
         "stats": session["stats"],
+        "problems": _shown(session.get("problems", [])),
         "error": session.get("error"),
     }
+
+
+def _shown(problems: list[str]) -> list[str]:
+    more = len(problems) - _MAX_PROBLEMS_SHOWN
+    if more <= 0:
+        return problems
+    return problems[:_MAX_PROBLEMS_SHOWN] + [
+        f"and {more} more; preview_discovered_topology lists them all"
+    ]
 
 
 @mcp.tool(annotations=_WRITE)
@@ -193,8 +211,9 @@ _PREVIEW_HEADER = """\
 @mcp.tool(annotations=_READ)
 async def preview_discovered_topology(discovery_id: str) -> str:
     """Review document of a discovery session's findings, as YAML: each
-    instance with its area, type, confidence and tag bindings. Not a
-    loadable topology.yaml — see the header it starts with."""
+    instance with its area, type, confidence and tag bindings, and whatever
+    the OPC-UA crawl couldn't read. Not a loadable topology.yaml — see the
+    header it starts with."""
     session = _get_session(discovery_id)
     if not session:
         return f"# Unknown or expired discovery_id: {discovery_id}"
@@ -233,6 +252,7 @@ async def _run_discovery(
         if opcua_url:
             try:
                 opcua_nodes = await discover_opcua_nodes(opcua_url)
+                session["problems"] = opcua_nodes.problems
             except Exception as e:
                 session["stats"]["opcua_error"] = str(e)
 
@@ -265,8 +285,13 @@ def _preview_yaml(discovery_id: str, session: dict) -> str:
         "discovery_id": discovery_id,
         "broker_url": session.get("broker_url"),
         "status": session.get("status"),
-        "areas": by_area,
     }
+    # Above the areas, so a reader sees what's missing first.
+    if opcua_error := session.get("stats", {}).get("opcua_error"):
+        doc["opcua_error"] = opcua_error
+    if problems := session.get("problems"):
+        doc["problems"] = problems
+    doc["areas"] = by_area
     return _PREVIEW_HEADER + yaml.safe_dump(doc, sort_keys=False)
 
 
