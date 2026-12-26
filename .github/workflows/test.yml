@@ -33,7 +33,8 @@ jobs:
         run: |
           FW_VERSION=$(pip show fieldworks-core | awk '/^Version/ {print $2}')
           REF_URL="https://raw.githubusercontent.com/fieldworks-build/fieldworks-core/v${FW_VERSION}/examples/waterworks/topology_builder/water-treatment-municipal.yaml"
-          curl -sf "$REF_URL" -o /tmp/reference-template.yaml || {
+          # GitHub sometimes fails to serve a file that exists. Plain --retry skips a 404.
+          curl -sSf --retry 4 --retry-delay 5 --retry-all-errors "$REF_URL" -o /tmp/reference-template.yaml || {
             echo "::error::Could not fetch reference template from fieldworks-core v${FW_VERSION} ($REF_URL). If the reference moved or was removed, update this check.";
             exit 1;
           }
