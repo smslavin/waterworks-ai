@@ -773,7 +773,7 @@ cd enterprise/orchestrator       && uv run python backend.py  # :8020
 **At session start** — each specialist's system prompt is prepended with their accumulated memory file, if one exists. A specialist who has seen cavitation on RawWater_01 twice before enters the session knowing it.
 
 **At session end** — for each non-normal finding:
-- An `Incident` node is written to LadybugDB for each unit the diagnosis names, linked to that unit and carrying the session ID. A diagnosis that names no unit ("MQTT broker unavailable") records none; `chat-ui`'s log says so.
+- An `Incident` node is written to LadybugDB for each unit that the finding's `Affected units` line lists, linked to that unit and carrying the session ID. A finding without any records none; `chat-ui`'s log says so.
 - If confidence ≥ 0.7, a timestamped entry is appended to the specialist's memory file.
 
 **The Historian specialist** uses `run_correlation` against DuckDB for long-horizon analytical queries — "how often has RawWater_01 pressure dropped below 5 bar in the last 90 days?" — without re-reading raw time series through InfluxDB MCP. DuckDB is a materialized copy synced from InfluxDB on a schedule (`DUCKDB_SYNC_INTERVAL`, default 1 hour); Historian's system prompt directs it to use InfluxDB directly for anything from the last hour. It answers "has this happened before?" from `get_equipment_history`, the 10 newest incidents that name a unit. Historian has read-only access to memory tools — write tools are intentionally excluded and handled by the session coordinator.

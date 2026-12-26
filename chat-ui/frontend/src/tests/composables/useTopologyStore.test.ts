@@ -112,9 +112,20 @@ describe('useTopologyStore', () => {
   })
 
   describe('applySpecialistFindings', () => {
-    it('colors every node owned by the specialist', () => {
+    it('colors only the affected units and clears the rest of the area', () => {
       const topo = useTopologyStore()
-      topo.applySpecialistFindings('treatment', 'Fault Detected')
+      topo.setAlarmState('UV_02', 'warning')
+      topo.applySpecialistFindings('treatment', 'Fault Detected', ['UV_01'])
+      const states = Object.fromEntries(topo.nodesByArea['Treatment']!.map(n => [n.id, n.alarmState]))
+      expect(states).toEqual({
+        Clarifier_01: 'normal', UV_01: 'critical', UV_02: 'normal', Chlorine_01: 'normal', Fluoride_01: 'normal',
+      })
+    })
+
+    // A display must not hide a problem because it can't place it.
+    it.each([[[]], [undefined]])('colors the whole area when a finding has no units (%j)', (units) => {
+      const topo = useTopologyStore()
+      topo.applySpecialistFindings('treatment', 'Fault Detected', units)
       for (const node of topo.nodesByArea['Treatment']!) {
         expect(node.alarmState).toBe('critical')
       }

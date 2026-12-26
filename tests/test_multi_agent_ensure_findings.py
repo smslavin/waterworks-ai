@@ -18,6 +18,7 @@ class _FakeMessages:
 
     async def create(self, **kwargs):
         self.calls += 1
+        self.asked = kwargs["messages"][0]["content"]
         return SimpleNamespace(content=[SimpleNamespace(text=self.reply)])
 
 
@@ -57,3 +58,10 @@ def test_a_free_text_follow_up_leaves_the_specialist_unknown():
     text = _ensure(client, ANALYSIS + FREE_TEXT)
     assert client.messages.calls == 1
     assert multi_agent_loop._parse_findings(text) == ("Unknown", 0.0)
+
+
+def test_the_follow_up_asks_for_the_whole_block():
+    client = _client(" Normal\nConfidence: 0.7\n")
+    _ensure(client, ANALYSIS)
+    assert multi_agent_loop.verdict.FINDINGS_BLOCK in client.messages.asked
+    assert "Affected units" in client.messages.asked
