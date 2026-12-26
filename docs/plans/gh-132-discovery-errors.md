@@ -1,6 +1,6 @@
 # Plan: Say why a discovery failed, and when a crawl is partial
 
-Issue: #132 · Status: accepted · Accepted: 2026-12-26
+Issue: #132 · Status: done · Accepted: 2026-12-26
 
 ## Intent
 When the topology builder can't reach a broker or an OPC-UA server, show the adapter's own message
@@ -87,3 +87,9 @@ None. core 1.11.0 and opcua-mcp 1.2.0 are released.
 - `scripts/verify.sh` ends with `VERIFY OK`.
 
 ## Changes during build
+- The live run used a scratch Python MQTT broker, because Docker wasn't running. The simulator and
+  both adapters were the real ones.
+- **OPC-UA discovery found nothing on core 1.3.0**, and nobody was told. The simulator's 10 units
+  came from MQTT alone (`inferred`, 0.75). On 1.11.0 the same 10 are confirmed by both protocols
+  (`verified`, 0.95).
+- The fake adapter also stands in for mqtt-mcp, so both protocols go through the same tests.

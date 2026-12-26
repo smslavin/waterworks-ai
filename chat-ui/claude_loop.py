@@ -310,7 +310,9 @@ The topology_builder__ tools discover plant equipment automatically from MQTT to
 Workflow:
   1. Call start_discovery(broker_url) → returns a discovery_id immediately
   2. Poll get_discovery_progress(discovery_id) until status is 'complete'
-  3. Present the discovered instances to the operator
+  3. Present the discovered instances to the operator. If the result has
+     problems or stats.opcua_error, tags are missing: say so and name what is
+     missing, even though the status is 'complete'.
 
 IMPORTANT: Do NOT claim the topology has been committed or saved. Committing to
 LadybugDB requires explicit operator action via the UI 'Commit to DB' button.
