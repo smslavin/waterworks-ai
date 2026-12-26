@@ -34,7 +34,7 @@ def _rows(conn, cypher: str, parameters: dict | None = None) -> list[dict]:
 
 
 def _named(text: str, units: list[dict]) -> list[dict]:
-    # The same rule as chat-ui's _units_named(), for new incidents.
+    # New incidents go to the units the finding lists. Old ones have no list.
     return [
         u
         for u in units

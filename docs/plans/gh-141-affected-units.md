@@ -1,6 +1,6 @@
 # Plan: Record incidents only on the affected units
 
-Issue: #141 · Status: accepted · Accepted: 2026-12-26
+Issue: #141 · Status: done · Accepted: 2026-12-26
 
 ## Intent
 A diagnosis should mark only the units it is about: in the incident history, in the specialists'
@@ -81,3 +81,9 @@ question is about. v3.10.0 waits for this.
 - `scripts/verify.sh --all` ends with `VERIFY OK`.
 
 ## Changes during build
+- The live run used three cases, not one. With a run-status fault on RawWater_01, a question about
+  it added one incident, on RawWater_01. With a lamp failure on UV_01, a question about UV_02 added
+  one on each UV unit and none on the other three: UV_02 read `Running=0`, so the model counted it.
+  A question about a healthy Intake area recorded nothing.
+- The browser check was a throwaway Playwright script, not `scripts/ui-check.mjs`: it had to read the
+  `specialist_done` event too.

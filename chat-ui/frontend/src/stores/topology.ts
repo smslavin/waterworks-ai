@@ -165,12 +165,15 @@ export const useTopologyStore = defineStore('topology', () => {
     if (node) node.alarmState = state
   }
 
-  function applySpecialistFindings(specialist: string, status: string) {
+  /** `units` are the affected units. Without any, a finding colors the whole
+   * area: a display must not hide a problem because it can't place it. */
+  function applySpecialistFindings(specialist: string, status: string, units: string[] = []) {
     const state = alarmStateFromFindingsStatus(status)
     if (state === null) return
     const target = specialist.toLowerCase()
     for (const node of nodes.value) {
-      if (node.specialist.toLowerCase() === target) node.alarmState = state
+      if (node.specialist.toLowerCase() !== target) continue
+      node.alarmState = !units.length || units.includes(node.id) ? state : 'normal'
     }
   }
 

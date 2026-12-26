@@ -81,6 +81,7 @@ Every specialist ends with exactly:
 FINDINGS:
 Status: Normal | Anomaly Detected | Fault Detected
 Confidence: 0.0–1.0
+Affected units: none | names
 Key observations:
 - ...
 ```

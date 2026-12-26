@@ -37,6 +37,7 @@ from fieldworks.agents import (
     build_orchestrator_system as _fw_build_orchestrator_system,
     cache_system,
     cache_tools,
+    specialist_question,
 )
 
 logger = logging.getLogger(__name__)
@@ -414,8 +415,7 @@ async def _ensure_findings(
                     "role": "user",
                     "content": (
                         f"Based on this diagnostic analysis, complete the FINDINGS block.\n"
-                        f"Required format:\nFINDINGS:\nStatus: <Normal|Anomaly Detected|Fault Detected>\n"
-                        f"Confidence: <0.0-1.0>\nKey observations:\n- <bullet>\n\n"
+                        f"Required format:\n{verdict.FINDINGS_BLOCK}\n\n"
                         + (f"{note}\n\n" if note else "")
                         + f"Analysis:\n{full_text[-800:]}"
                     ),
@@ -446,35 +446,37 @@ def _find_specialist_for_instance(instance_id: str) -> dict | None:
     return None
 
 
-def _units_named(text: str, units: list[str]) -> list[str]:
-    return [u for u in units if re.search(rf"(?<!\w){re.escape(u)}(?!\w)", text, re.I)]
+def _affected_units(
+    session_id: str, specialist: str, named: list[str] | None
+) -> list[str]:
+    """The names of this specialist's units that its finding lists as affected
+    (gh-141). A model may write a unit's name or its topology.yaml ID."""
+    known = {
+        key.lower(): unit.name
+        for unit in _topology.instances_in_area(specialist)
+        for key in (unit.id, unit.name)
+    }
+    if not known:  # the Historian covers no area
+        return []
+    for name in named or []:
+        if name.lower() not in known:
+            logger.warning(
+                "Session %s: the %s specialist has no unit %r, so its finding "
+                "isn't recorded there",
+                session_id,
+                specialist,
+                name,
+            )
+    found = [known[n.lower()] for n in named or [] if n.lower() in known]
+    return list(dict.fromkeys(found))
 
 
 async def _record_incidents(
-    session_id: str,
-    specialist: str,
-    units: list[str],
-    status: str,
-    confidence: float,
-    text: str,
+    session_id: str, units: list[str], status: str, confidence: float, text: str
 ) -> None:
-    """Save the diagnosis to the history of each unit it names (gh-137).
-
-    A specialist answers for its whole area. Saved for every unit there, most
-    of a unit's history was about something else. The whole answer counts, not
-    only the end that is saved: in half of 12 test runs the end didn't name the
-    faulty pump. Never raises: a diagnosis doesn't depend on its record.
-    """
-    if not units:  # the Historian covers no area
-        return
-    named = _units_named(text, units)
-    if not named:
-        logger.info(
-            "Session %s: the %s diagnosis names no unit, so no incident is recorded",
-            session_id,
-            specialist,
-        )
-    for unit in named:
+    """Save the diagnosis to the history of each affected unit. Never raises: a
+    diagnosis doesn't depend on its record."""
+    for unit in units:
         try:
             result = await call_mcp_tool(
                 "memory__record_incident",
@@ -533,10 +535,15 @@ async def _run_specialist(
     except Exception:
         pass  # memory-mcp unavailable — degrade gracefully
 
+    # Without its part spelled out, a specialist asked about another area's unit
+    # reports that unit's fault, or misses one of its own (fieldworks-core#70).
+    asked = (
+        specialist_question(query, name, _topology) if config["unit_names"] else query
+    )
     conv = [
         {
             "role": "user",
-            "content": f"{query}\n\nEnd your response with the FINDINGS block as instructed.",
+            "content": f"{asked}\n\nEnd your response with the FINDINGS block as instructed.",
         }
     ]
     if signals is None:
@@ -685,27 +692,31 @@ async def _run_specialist(
     if status == "Unknown" and full_text and "error" not in full_text.lower():
         logger.warning("Specialist %s: FINDINGS block missing or malformed", name)
 
+    found = _findings(full_text)
+    units = _affected_units(session_id, name, found["units"] if found else None)
+
     # ── Record incident to LadybugDB ──────────────────────────────────────────
     if status not in ("Normal", "Unknown"):
-        await _record_incidents(
-            session_id,
-            name,
-            config.get("unit_names", []),
-            status,
-            confidence,
-            full_text,
-        )
+        if config["unit_names"] and not units:
+            logger.warning(
+                "Session %s: the %s finding (%s) lists no affected units, so no "
+                "incident is recorded",
+                session_id,
+                name,
+                status,
+            )
+        await _record_incidents(session_id, units, status, confidence, full_text)
 
     # ── Append key finding to specialist memory ───────────────────────────────
     if status not in ("Normal", "Unknown") and confidence >= 0.7:
+        where = f" on {', '.join(units)}" if units else ", affected units not given"
         try:
-            unit_summary = ", ".join(config.get("unit_names", []))
             await call_mcp_tool(
                 "memory__append_specialist_memory",
                 {
                     "specialist": name,
                     "content": (
-                        f"Session {session_id[:8]}: {status} on {unit_summary}. "
+                        f"Session {session_id[:8]}: {status}{where}. "
                         f"Confidence {confidence}. "
                         f"Key finding: {full_text[-300:]}"
                     ),
@@ -739,6 +750,7 @@ async def _run_specialist(
             "specialist": name,
             "status": status,
             "confidence": confidence,
+            "units": units,
             "text": full_text,
         }
     )

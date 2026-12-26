@@ -78,7 +78,7 @@ export function useSSE() {
             } else if (evt.type === 'specialist_done') {
               chat.updateSpecialist(key, evt.specialist as string, { status: evt.status as string, confidence: evt.confidence as number, done: true })
               if ((opts.mode ?? 'single') === 'multi') {
-                topo.applySpecialistFindings(evt.specialist as string, evt.status as string)
+                topo.applySpecialistFindings(evt.specialist as string, evt.status as string, evt.units as string[] | undefined)
               }
             } else if (evt.type === 'done') {
               if (evt.input_tokens !== undefined) {
