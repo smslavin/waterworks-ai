@@ -201,15 +201,15 @@ wheels = [
 
 [[package]]
 name = "fieldworks-core"
-version = "1.3.0"
+version = "1.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d4/a4/7deddf0aa634a35afc02d427c8613ba659ec3174723f74b313ae193a608c/fieldworks_core-1.3.0.tar.gz", hash = "sha256:1a5d544e79410ecac3cf5824511175e7adc1a0d01bdd94da921a89bf4d2d4fa5", size = 78726, upload-time = "2026-11-18T22:05:51.205Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/52/58/bf239dbb9d58b57d79bfcc6ec5282d4e11e1c98940b51c5ea33e0b84d481/fieldworks_core-1.11.0.tar.gz", hash = "sha256:0ddfbb4caa8dd959e17251935aacee55ac2dd3c7fe140419aff01fd5d812bac3", size = 116779, upload-time = "2026-12-26T19:01:04.869Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8c/01/901528d07da9e346457180e4a29fd09d2c322d232daa939e59643aae6b63/fieldworks_core-1.3.0-py3-none-any.whl", hash = "sha256:f1fbfbc3a7fa31d88b98e6bba1899a44ed19fb83ca6fb8e2b9510c1e4d7a4c89", size = 65893, upload-time = "2026-11-18T22:05:49.78Z" },
+    { url = "https://files.pythonhosted.org/packages/d7/6e/a15fe96ddd6355f8f06fdd73c3e9fb03f96341f6bf4b62afd8022b4e07ba/fieldworks_core-1.11.0-py3-none-any.whl", hash = "sha256:de1b7d5b8db9702361ecc4a07f7b52d548a6dde2203ecaa9d31976344cfefdfb", size = 93291, upload-time = "2026-12-26T19:01:03.721Z" },
 ]
 
 [package.optional-dependencies]
@@ -798,7 +798,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fieldworks-core", extras = ["adapters"], specifier = ">=1.3.0" },
+    { name = "fieldworks-core", extras = ["adapters"], specifier = ">=1.11.0" },
     { name = "mcp", extras = ["cli"], specifier = ">=2.0" },
     { name = "paho-mqtt", specifier = ">=2.0" },
     { name = "python-dotenv" },
