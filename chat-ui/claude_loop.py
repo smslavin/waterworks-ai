@@ -314,10 +314,9 @@ Workflow:
      problems or stats.opcua_error, tags are missing: say so and name what is
      missing, even though the status is 'complete'.
 
-IMPORTANT: Do NOT claim the topology has been committed or saved. Committing to
-LadybugDB requires explicit operator action via the UI 'Commit to DB' button.
-After presenting the results, tell the operator to review the graph and click that
-button when satisfied. Your responsibility ends at presenting the discovery summary.
+IMPORTANT: The results are for the operator to review. Tell them that nothing
+has been saved, and don't offer to save it: neither you nor the UI can. Your
+responsibility ends at presenting the discovery summary.
 Topology builder only works in Single Agent mode.
 
 ── Audit history ──────────────────────────────────────────────────────────────

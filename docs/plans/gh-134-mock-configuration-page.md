@@ -1,6 +1,6 @@
 # Plan: Remove the configuration page that only pretends to work
 
-Issue: #134 · Status: accepted · Accepted: 2026-12-26
+Issue: #134 · Status: done · Accepted: 2026-12-26
 
 ## Intent
 The configuration page reports a discovery and a commit that never happened. Remove it, and stop
@@ -78,3 +78,8 @@ fieldworks-core, a new issue: committing a discovered topology duplicates the pl
 - `scripts/verify.sh --all` ends with `VERIFY OK`.
 
 ## Changes during build
+- The preview's header also advised committing through `POST /api/topology/commit`. That line is
+  gone, with an assertion in `tests/test_topology_sessions.py`.
+- The prompt test is in `tests/test_topology_builder_discovery.py`, beside #132's test of the same
+  two texts.
+- The README's screenshots still show the old gear button.

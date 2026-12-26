@@ -144,10 +144,9 @@ async def get_discovery_progress(discovery_id: str) -> dict:
     MQTT only.
     If either is present, tags are missing from the results. Say so and name
     what is missing, even though status is 'complete'.
-    When status is 'complete', present the topology summary to the operator and
-    tell them to review the graph and click 'Commit to DB' when satisfied.
-    Do NOT claim that the topology has been committed or saved — only the operator
-    can commit via the UI button. Your job ends at presenting the discovery results.
+    When status is 'complete', present the topology summary to the operator for
+    review. Tell them that nothing has been saved, and don't offer to save it:
+    neither you nor the UI can. Your job ends at presenting the results.
     """
     session = _get_session(discovery_id)
     if not session:
@@ -203,8 +202,7 @@ _PREVIEW_HEADER = """\
 # Topology discovery preview — a review document, NOT a loadable topology.yaml.
 # fieldworks.topology.load() also needs facility, process area and equipment
 # type definitions (units, fault modes, descriptions) that discovery can't
-# observe. Commit the reviewed instances to LadybugDB instead (POST
-# /api/topology/commit), or write topology.yaml by hand from this.
+# observe. Write topology.yaml by hand from this.
 """
 
 

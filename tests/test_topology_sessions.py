@@ -149,6 +149,8 @@ def test_preview_is_a_labelled_review_document(tb):
     text = asyncio.run(server.preview_discovered_topology("abc"))
     assert text.startswith("# Topology discovery preview")
     assert "NOT a loadable topology.yaml" in text
+    # A commit duplicates a plant the graph already holds (gh-134).
+    assert "/api/topology/commit" not in text
     doc = yaml.safe_load(text)
     assert doc["areas"]["intake"] == [
         {
