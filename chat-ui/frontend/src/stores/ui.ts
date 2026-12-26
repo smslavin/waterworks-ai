@@ -18,9 +18,6 @@ function readPanelPinned(): boolean {
 }
 
 export const useUIStore = defineStore('ui', () => {
-  // Config mode: operational view ↔ topology builder
-  const configMode = ref(false)
-
   // Active selections driving panel display
   const activeNodeId = ref<string | null>(null)
   const activeArea = ref<string | null>(null)
@@ -53,14 +50,6 @@ export const useUIStore = defineStore('ui', () => {
 
   // Crumb trail level for PlantPanel
   const crumbLevel = ref<CrumbLevel>('plant')
-
-  function enterConfigMode() {
-    configMode.value = true
-  }
-
-  function exitConfigMode() {
-    configMode.value = false
-  }
 
   function setActiveNode(id: string | null) {
     activeNodeId.value = id
@@ -151,7 +140,6 @@ export const useUIStore = defineStore('ui', () => {
   }
 
   return {
-    configMode,
     activeSite,
     activeRegion,
     grafanaPort,
@@ -169,8 +157,6 @@ export const useUIStore = defineStore('ui', () => {
     reactiveOn,
     selectedModel,
     crumbLevel,
-    enterConfigMode,
-    exitConfigMode,
     setActiveSite,
     setActiveNode,
     setActiveArea,

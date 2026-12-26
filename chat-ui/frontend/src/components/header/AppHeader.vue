@@ -6,7 +6,6 @@ import { useUIStore } from '@/stores/ui'
 import ApprovalPill from './ApprovalPill.vue'
 import ModeChip from './ModeChip.vue'
 import ReasoningChip from './ReasoningChip.vue'
-import ConfigButton from './ConfigButton.vue'
 
 const ui = useUIStore()
 const alarm = useAlarmStore()
@@ -43,7 +42,6 @@ function shortMsg(msg: string): string {
       <div class="header-divider" />
       <ModeChip />
       <ReasoningChip />
-      <ConfigButton />
     </div>
   </header>
 </template>

@@ -16,7 +16,6 @@ import AreaPanel from '@/components/panels/AreaPanel.vue'
 import PlantPanel from '@/components/panels/PlantPanel.vue'
 import StatusBar from '@/components/statusbar/StatusBar.vue'
 import ApprovalPanel from '@/components/approval/ApprovalPanel.vue'
-import ConfigShell from '@/components/config/ConfigShell.vue'
 import { authFetch } from '@/lib/api'
 
 const ui = useUIStore()
@@ -129,7 +128,6 @@ onMounted(async () => {
       </div>
     </div>
     <StatusBar />
-    <ConfigShell />
   </div>
 </template>
 

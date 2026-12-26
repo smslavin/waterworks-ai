@@ -8,11 +8,6 @@ describe('useUIStore', () => {
   })
 
   describe('initial state', () => {
-    it('starts in operational mode', () => {
-      const ui = useUIStore()
-      expect(ui.configMode).toBe(false)
-    })
-
     it('has no active node, area, or panel', () => {
       const ui = useUIStore()
       expect(ui.activeNodeId).toBeNull()
@@ -29,21 +24,6 @@ describe('useUIStore', () => {
       const ui = useUIStore()
       expect(ui.multiAgent).toBe(false)
       expect(ui.deepReasoning).toBe(false)
-    })
-  })
-
-  describe('configMode', () => {
-    it('enterConfigMode sets configMode to true', () => {
-      const ui = useUIStore()
-      ui.enterConfigMode()
-      expect(ui.configMode).toBe(true)
-    })
-
-    it('exitConfigMode sets configMode to false', () => {
-      const ui = useUIStore()
-      ui.enterConfigMode()
-      ui.exitConfigMode()
-      expect(ui.configMode).toBe(false)
     })
   })
 

@@ -291,3 +291,14 @@ def test_the_assistant_is_told_to_report_missing_tags():
     ):
         assert "stats.opcua_error" in text
         assert "problems" in text
+
+
+def test_the_assistant_offers_no_way_to_save_a_discovery():
+    """There is no commit button to send the operator to (gh-134)."""
+    for text in (
+        server.get_discovery_progress.__doc__,
+        claude_loop.build_system_prompt("Process units: none", ""),
+    ):
+        text = " ".join(text.split())
+        assert "Commit to DB" not in text
+        assert "nothing has been saved" in text
