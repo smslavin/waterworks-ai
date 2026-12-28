@@ -28,6 +28,10 @@ from topology import load as _load_topology
 logger = logging.getLogger(__name__)
 
 PLANT_TOPIC_ROOT = os.environ.get("PLANT_TOPIC_ROOT", "Plant/WTP")
+# Seconds without a live message before a signal's last value is old and says
+# nothing about the present (gh-147). Must be longer than the slowest tag's
+# publish interval, or that tag's violations keep restarting. 0: no limit.
+SIGNAL_SILENT_AFTER = float(os.environ.get("SIGNAL_SILENT_AFTER", "60"))
 
 _topology = _load_topology()
 _DEFAULT_SEVERITY = "warning"  # used until _populate_severities() completes
@@ -60,6 +64,11 @@ def _build_normal_map() -> dict[tuple, dict]:
 
 
 _NORMAL_MAP = _build_normal_map()
+_UNITS = frozenset(instance for instance, _ in _NORMAL_MAP)
+
+
+def _is_silent(last_seen: float, now: float) -> bool:
+    return 0 < SIGNAL_SILENT_AFTER < now - last_seen
 
 
 async def _populate_severities(aggregator_url: str) -> None:
@@ -133,9 +142,8 @@ class AnomalyMonitor:
         # (only the reactive escalation task does, gated behind
         # REACTIVE_ENABLED). status_level() reads the window directly,
         # not this queue, so dropping on overflow when there's no active
-        # consumer is safe — it only means a stale escalation-worthy anomaly
-        # from before reactive was turned on doesn't get replayed, which is
-        # the desired behavior anyway.
+        # consumer is safe. A full queue drops the new anomaly and keeps the
+        # old ones, so events() empties it before it delivers anything.
         self._queue: asyncio.Queue = asyncio.Queue(maxsize=200)
         self._loop = None
         # paho 2.x requires CallbackAPIVersion
@@ -154,13 +162,18 @@ class AnomalyMonitor:
         # window[key]["value"] = value racing a v.get("severity") read).
         self._window: dict[tuple, dict] = {}
         self._window_lock = threading.Lock()
+        # When each unit last sent a live message on any tag, under the same
+        # lock. A unit not heard from yet counts from the monitor's start.
+        self._started = time.time()
+        self._heard: dict[str, float] = {}
         # Topics already warned about for unparseable payloads, so a device
         # stuck sending garbage warns once until it recovers. Only touched
         # from the network thread, so it needs no lock.
         self._warned_topics: set[str] = set()
 
     def status_level(self) -> str:
-        """Worst-of severity across everything currently out of range, in the
+        """Worst-of severity across everything currently out of range, and at
+        least Anomaly Detected while a unit has no live reading, in the
         Normal/Anomaly Detected/Fault Detected vocabulary used
         everywhere else (session_summaries.status, specialist FINDINGS) rather
         than monitor's own raw warning/critical labels — so status_heartbeat.py
@@ -171,12 +184,19 @@ class AnomalyMonitor:
         be; the narrative half of the heartbeat still goes through a real
         diagnosis, which accounts for that.
         """
+        now = time.time()
         with self._window_lock:
-            if not self._window:
-                return "Normal"
+            for key, violation in list(self._window.items()):
+                last_seen = violation.get("last_seen", violation["violation_start"])
+                if _is_silent(last_seen, now):
+                    del self._window[key]
             if any(v.get("severity") == "critical" for v in self._window.values()):
                 return "Fault Detected"
-            return "Anomaly Detected"
+            if self._window or any(
+                _is_silent(self._heard.get(unit, self._started), now) for unit in _UNITS
+            ):
+                return "Anomaly Detected"
+            return "Normal"
 
     def _on_connect(self, client, userdata, flags, rc):
         if rc == 0:
@@ -186,6 +206,9 @@ class AnomalyMonitor:
             logger.error("Anomaly monitor MQTT connect failed  rc=%d", rc)
 
     def _on_message(self, client, userdata, msg):
+        # The broker's stored copy, sent when we subscribe. It may be days old.
+        if msg.retain:
+            return
         try:
             parts = msg.topic.split("/")
             if len(parts) != 5:
@@ -193,6 +216,10 @@ class AnomalyMonitor:
             _, _, eq_type, instance_id, attribute = parts
             key = (instance_id, attribute)
             if key not in _NORMAL_MAP:
+                # Not watched for excursions (e.g. Running), but a sign of life.
+                if instance_id in _UNITS:
+                    with self._window_lock:
+                        self._heard[instance_id] = time.time()
                 return
             meta = _NORMAL_MAP[key]
             value = float(msg.payload.decode())
@@ -211,6 +238,16 @@ class AnomalyMonitor:
 
             anomaly = None
             with self._window_lock:
+                self._heard[instance_id] = now
+                violation = self._window.get(key)
+                if violation is not None:
+                    last_seen = violation.get("last_seen", violation["violation_start"])
+                    if _is_silent(last_seen, now):
+                        # Nobody knows what it did in between, so the gap is
+                        # not fault time.
+                        del self._window[key]
+                    else:
+                        violation["last_seen"] = now
                 if in_normal or minor_excursion:
                     if key in self._window:
                         # Value returned toward normal — start a grace period rather than
@@ -230,6 +267,7 @@ class AnomalyMonitor:
                     if key not in self._window:
                         self._window[key] = {
                             "violation_start": now,
+                            "last_seen": now,
                             "condition": condition,
                             "severity": severity,
                             "value": value,
@@ -298,5 +336,9 @@ class AnomalyMonitor:
         logger.info("Anomaly monitor started (min_duration=%.0fs)", self._min_duration)
 
     async def events(self):
+        """Anomalies from now on. What was queued while nobody listened is old,
+        and a fault that persists queues again within min_duration."""
+        while not self._queue.empty():
+            self._queue.get_nowait()
         while True:
             yield await self._queue.get()

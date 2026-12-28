@@ -855,6 +855,7 @@ All configuration lives in `.env`. Copy `.env.example` to get started. The defau
 | `REACTIVE_MODEL` | `claude-haiku-4-5` | Model for Deadband agent and reactive specialist calls. |
 | `REACTIVE_MIN_DURATION` | `30` | Seconds a violation must persist before AnomalyMonitor fires. |
 | `REACTIVE_COOLDOWN` | `60` | Seconds before the same instance can trigger again after a full cascade. |
+| `SIGNAL_SILENT_AFTER` | `60` | Seconds without a live message before AnomalyMonitor treats a signal's last value as old. Must be longer than the slowest tag's publish interval, or that tag's faults are never reported. `0` turns the limit off, for devices that publish only on change. |
 | `MQTT_BROKER_URL` | `localhost:1883` | MQTT broker address for AnomalyMonitor. |
 | `BIND_HOST` | `127.0.0.1` | chat-ui listen address. Anything but loopback requires `WATERWORKS_API_TOKEN`. |
 | `WATERWORKS_API_TOKEN` | _(generated at startup)_ | Shared token for gated routes when chat-ui is exposed. Pin it so a phone's saved token survives restarts. |

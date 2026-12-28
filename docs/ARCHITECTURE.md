@@ -164,7 +164,11 @@ model-provider dependency. The orchestrator writes its own audit log,
 
 - **`monitor.py`** tracks MQTT readings against topology-declared normal
   ranges continuously from chat-ui boot — cheap, no LLM calls, no
-  dependency on reactive mode being enabled.
+  dependency on reactive mode being enabled. It judges live readings only:
+  it ignores values the broker retained, ends a violation when its signal
+  goes silent (`SIGNAL_SILENT_AFTER`), and reports at least
+  `Anomaly Detected` while a unit sends nothing at all. A silent unit
+  triggers the heartbeat's check, not a reactive event.
 - **`reactive_loop.py`** (opt-in via `REACTIVE_ENABLED`) escalates threshold
   breaches monitor.py detects to a cheap Deadband (Haiku) triage step, which
   can escalate further to a scoped Cascade diagnosis of just the affected

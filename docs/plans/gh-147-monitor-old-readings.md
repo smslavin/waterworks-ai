@@ -1,6 +1,6 @@
 # Plan: Stop the reactive monitor from raising alarms on old readings
 
-Issue: #147 · Status: accepted · Accepted: 2026-12-28
+Issue: #147 · Status: done · Accepted: 2026-12-28
 
 ## Intent
 The monitor treats a value the broker retained, or the last value of a signal that has gone silent, as
@@ -99,3 +99,6 @@ All reproduced by calling `chat-ui/monitor.py` with a stubbed clock.
 - `scripts/verify.sh` ends with `VERIFY OK`.
 
 ## Changes during build
+- The live check used a throwaway MQTT broker on another port, not the Mosquitto container: Docker
+  wasn't running. The simulator, the monitor and MQTT were real. It set the limit to 8 seconds to
+  keep the check short.
