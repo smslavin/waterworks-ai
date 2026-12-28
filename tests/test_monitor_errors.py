@@ -14,6 +14,8 @@ import monitor
 
 
 class _FakeMsg:
+    retain = False
+
     def __init__(self, topic: str, payload: bytes):
         self.topic = topic
         self.payload = payload
