@@ -158,7 +158,8 @@ def test_finished_water_turbidity_override():
     _, _, attrs = next(x for x in INSTANCES if x[1] == "FinishedWater_01")
     gen = attrs["Turbidity"]
     assert isinstance(gen, RandomWalk)
-    assert gen.hi == 1.0  # override: lo: 0, hi: 1
+    # override 0-1, kept 5% inside the normal 0-1 (gh-158)
+    assert (gen.lo, gen.hi) == pytest.approx((0.05, 0.95))
 
 
 def test_high_service_pressure_override():
@@ -168,27 +169,28 @@ def test_high_service_pressure_override():
     _, _, attrs = next(x for x in INSTANCES if x[1] == "HighService_01")
     gen = attrs["Pressure"]
     assert isinstance(gen, RandomWalk)
-    assert gen.lo == 2.0  # override: lo: 2
+    # override 2-10, kept 5% inside the normal 3.5-8.5 (gh-158)
+    assert (gen.lo, gen.hi) == pytest.approx((3.75, 8.25))
 
 
-def test_high_service_02_starts_stopped():
+def test_high_service_02_starts_running():
     from instances import INSTANCES
     from generators import OscillatingBool
 
     _, _, attrs = next(x for x in INSTANCES if x[1] == "HighService_02")
     gen = attrs["Running"]
     assert isinstance(gen, OscillatingBool)
-    assert gen.value is False  # override: initial: false
+    assert gen.value is True
 
 
-def test_uv_02_starts_stopped():
+def test_uv_02_starts_running():
     from instances import INSTANCES
     from generators import OscillatingBool
 
     _, _, attrs = next(x for x in INSTANCES if x[1] == "UV_02")
     gen = attrs["Running"]
     assert isinstance(gen, OscillatingBool)
-    assert gen.value is False
+    assert gen.value is True
 
 
 def test_instances_interface_is_list_of_tuples():
