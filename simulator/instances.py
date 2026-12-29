@@ -24,6 +24,15 @@ def _load_simulator_config() -> dict:
         return yaml.safe_load(f)
 
 
+def _healthy_range(cfg: dict, normal) -> tuple[float, float]:
+    """Where the signal may wander with no fault set: the configured range, kept
+    5% inside the normal one (gh-158). Only a fault or a setpoint leaves it."""
+    if normal is None:
+        return cfg["lo"], cfg["hi"]
+    margin = 0.05 * (normal.max - normal.min)
+    return max(cfg["lo"], normal.min + margin), min(cfg["hi"], normal.max - margin)
+
+
 def _build_instances() -> list[tuple[str, str, dict]]:
     topology = _load_topology()
     sim_cfg = _load_simulator_config()
@@ -44,7 +53,8 @@ def _build_instances() -> list[tuple[str, str, dict]]:
                         cfg.get("initial", True), cfg.get("flip", 0.01)
                     )
                 else:
-                    attr_gens[attr.name] = rw(cfg["lo"], cfg["hi"], cfg.get("step"))
+                    lo, hi = _healthy_range(cfg, attr.normal_range)
+                    attr_gens[attr.name] = rw(lo, hi, cfg.get("step"))
             instances.append((eq_type.name, inst.name, attr_gens))
     return instances
 

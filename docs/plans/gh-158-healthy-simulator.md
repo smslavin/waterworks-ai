@@ -1,6 +1,6 @@
 # Plan: With no fault set, the simulated plant is healthy
 
-Issue: #158 · Status: accepted · Accepted: 2026-12-29
+Issue: #158 · Status: done · Accepted: 2026-12-29
 
 ## Intent
 A plant with every fault mode at `normal` should be diagnosed as Normal. Today its equipment stops and
@@ -60,3 +60,4 @@ starts at random, and its readings leave their normal ranges by themselves.
 - `scripts/verify.sh` ends with `VERIFY OK`
 
 ## Changes during build
+None.

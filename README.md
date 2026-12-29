@@ -642,6 +642,8 @@ The Reactive pill in the header starts and stops the monitor and Deadband loop a
 
 ### Reactive demo sequence
 
+With no fault set, the simulated plant stays inside its normal ranges, so an alarm needs a fault (or a setpoint outside the range).
+
 1. Start all services (`./start.sh`) and open http://localhost:8080
 2. Click the **Multi** chip in the header to switch to multi-agent mode
 3. Click the **Reactive** pill in the header to enable reactive monitoring
