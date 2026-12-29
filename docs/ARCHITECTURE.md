@@ -219,12 +219,12 @@ the aggregator in `backends.json`, as a second guard.
 **One dispatch path.** `chat-ui/tool_dispatch.py` (`ToolCall`) holds
 `propose_action` interception, gated execution, plain tool calls, their audit
 records and UI events, and history truncation. Single-agent mode
-(`claude_loop.py`) and both Cascade paths in multi-agent mode
+(`claude_loop.py`, or `openai_loop.py` for local models) and both Cascade paths in multi-agent mode
 (`multi_agent_loop._cascade_rounds`, used by the post-fan-out synthesis and
 by follow-up questions) dispatch through it, so a fix to the approval path
 lands once. Specialists don't: they are never offered control tools.
-`tests/test_approval_flow.py` runs every approval scenario through all three
-paths.
+`tests/test_approval_flow.py` runs every approval scenario through all four
+paths, and fails if `backend._LOOP_MODULES` gets a loop it doesn't cover.
 
 **Network exposure.** chat-ui and the simulator's control plane (`:8090`)
 bind to loopback (`BIND_HOST`, default `127.0.0.1`), so nothing off-host can

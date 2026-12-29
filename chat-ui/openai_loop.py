@@ -11,6 +11,9 @@ import audit
 import control
 import metrics
 from mcp_client import call_mcp_tool, list_mcp_tools
+from tool_dispatch import ToolCall
+
+_ACTION_TIMEOUT = 300  # seconds to wait for operator decision
 
 
 async def run_chat(
@@ -120,23 +123,17 @@ async def run_chat(
                     args = {}
 
                 tool_call_count += 1
-                audit.log(
-                    "tool_call", session_id=session_id, tool=tc["name"], args=args
+                call = ToolCall(
+                    tc["name"],
+                    args,
+                    session_id=session_id,
+                    call_tool=call_mcp_tool,
+                    action_timeout=_ACTION_TIMEOUT,
                 )
-                yield json.dumps(
-                    {"type": "tool_call", "tool": tc["name"], "args": args}
-                )
-
-                result = await call_mcp_tool(tc["name"], args)
-                if result.startswith("Error"):
+                async for event in call.events():
+                    yield json.dumps(event)
+                if call.is_error:
                     error_count += 1
-
-                audit.log(
-                    "tool_result", session_id=session_id, tool=tc["name"], result=result
-                )
-                yield json.dumps(
-                    {"type": "tool_result", "tool": tc["name"], "result": result}
-                )
 
                 assistant_tool_calls.append(
                     {
@@ -152,7 +149,7 @@ async def run_chat(
                     {
                         "role": "tool",
                         "tool_call_id": tc["id"],
-                        "content": result,
+                        "content": call.for_history(),
                     }
                 )
 
@@ -180,6 +177,7 @@ async def run_chat(
             tool_call_count=tool_call_count,
             error_count=error_count,
             latency_ms=latency_ms,
+            context_pressure=None,  # the size of a local model's window isn't known
             user_message=user_message,
         )
         yield json.dumps({"type": "done"})
