@@ -13,6 +13,7 @@ import pytest
 from fieldworks.agents import specialist_question
 
 import multi_agent_loop
+from session_units import SessionUnits
 
 QUESTION = "Please diagnose RawWater_01."
 
@@ -77,12 +78,13 @@ def diagnose(monkeypatch):
         monkeypatch.setattr(multi_agent_loop, "call_mcp_tool", call)
         monkeypatch.setattr(multi_agent_loop.metrics, "log_turn", lambda **k: None)
         model, queue = _Model(text), asyncio.Queue()
+        units = SessionUnits(multi_agent_loop._topology)
         config = next(
             s for s in multi_agent_loop.SPECIALISTS if s["name"] == specialist
         )
         asyncio.run(
             multi_agent_loop._run_specialist(
-                config, QUESTION, model, [], "s1", "m", queue, []
+                config, QUESTION, model, [], "s1", "m", queue, units
             )
         )
         events = []
@@ -93,6 +95,7 @@ def diagnose(monkeypatch):
             memory=[a for t, a in calls if t == "memory__append_specialist_memory"],
             done=next(e for e in events if e and e["type"] == "specialist_done"),
             asked=model.asked[0],
+            affected=units.affected,
         )
 
     return run
@@ -112,6 +115,7 @@ def test_only_the_affected_unit_gets_the_incident(diagnose):
         }
     ]
     assert ran.done["units"] == ["UV_01"]
+    assert ran.affected == ["uv_1"]  # the session summary holds IDs (gh-146)
 
 
 @pytest.mark.parametrize(
@@ -148,7 +152,7 @@ def test_without_affected_units_nothing_is_recorded(diagnose, caplog, units):
 
 def test_a_normal_finding_records_nothing(diagnose, caplog):
     ran = diagnose(_answer("Normal", "UV_01"))
-    assert ran.incidents == ran.memory == ran.done["units"] == []
+    assert ran.incidents == ran.memory == ran.affected == ran.done["units"] == []
     assert not [r for r in caplog.records if "no incident" in r.getMessage()]
 
 

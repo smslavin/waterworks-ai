@@ -1,6 +1,6 @@
 """The per-service topology.py shims stay identical (gh-29).
 
-simulator/, chat-ui/ and memory-mcp/ each run as their own process with
+simulator/, chat-ui/, memory-mcp/ and audit-mcp/ each run as their own process with
 their own sys.path, so each carries a 12-line shim that loads the shared
 root topology.py. They are copies on purpose; this fails if one drifts.
 """
@@ -8,7 +8,12 @@ root topology.py. They are copies on purpose; this fails if one drifts.
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
-SHIMS = ["simulator/topology.py", "chat-ui/topology.py", "memory-mcp/topology.py"]
+SHIMS = [
+    "simulator/topology.py",
+    "chat-ui/topology.py",
+    "memory-mcp/topology.py",
+    "audit-mcp/topology.py",
+]
 
 
 def test_shims_are_identical():

@@ -149,6 +149,12 @@ model-provider dependency. The orchestrator writes its own audit log,
    `metrics.db` (session summaries, per-turn token/latency metrics,
    per-plant status rollups). `audit-mcp` reads the same `metrics.db` to
    answer `list_incidents`/`query_history`/etc.
+   A session summary lists unit IDs: `equipment` has every unit the session
+   read, and `affected_units` the ones its findings are about
+   (`chat-ui/session_units.py`; spec Part III, the incident record). It is NULL
+   if no finding named any, which isn't proof of health. Rows from before
+   v3.11.0 hold names and stay as they are; audit-mcp matches either and
+   answers with names.
 8. **Findings that matter beyond one session** are written to
    `memory-mcp`: a diagnosed incident becomes a LadybugDB `Incident` node
    (`memory__record_incident`) on each unit its FINDINGS block lists as

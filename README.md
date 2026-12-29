@@ -384,8 +384,10 @@ These records are queryable by the AI itself in subsequent sessions. Ask *"what 
 |---|---|
 | `list_incidents(date, hours_back)` | Fault and anomaly sessions in a date window |
 | `get_session_summary(session_id)` | Full record: diagnosis, confidence, actions, decisions |
-| `query_by_equipment(equipment_id, hours_back)` | All sessions touching a specific unit |
-| `query_history(start, end, equipment)` | Narrative-ready correlated records for a time range |
+| `query_by_equipment(equipment_id, hours_back, affected_only)` | Sessions that examined a specific unit, or only those that found a problem on it |
+| `query_history(start, end, equipment, affected_only)` | Narrative-ready correlated records for a time range |
+
+A session records the units it examined (`equipment`) and the ones it found a problem on (`affected_units`). A search takes a unit's name or its `topology.yaml` ID. A session without `affected_units` didn't record them, which never means that the unit was healthy: `affected_only` counts such sessions apart.
 
 `query_history` returns records pre-correlated in causal order: `fault detected → diagnosis → action proposed → operator decision → outcome`. The AI receives the structure and synthesizes the narrative — it does not need additional tool calls to tell the story.
 

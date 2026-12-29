@@ -228,7 +228,18 @@ def test_a_verdict_after_a_live_scan_counts(monkeypatch):
     assert _verdicts(events) == ["Fault Detected"]
     assert _recorded() == ("Fault Detected", 0.9)
     (row,) = session_store.get_session_summaries()
-    assert "RawWater_01" in row["equipment"]
+    assert row["equipment"] == "raw_water_pump_1"
+    assert row["affected_units"] is None  # FAULT has no Affected units line
+
+
+@pytest.mark.parametrize(
+    "scan, affected", [(LIVE, "raw_water_pump_1,uv_1"), (_scan(True), None)]
+)
+def test_only_a_verdict_that_counts_records_affected_units(monkeypatch, scan, affected):
+    named = FAULT.replace("Key obs", "Affected units: UV_01, RawWater_01\nKey obs")
+    _run(monkeypatch, [[(SCAN, UNIT)], named], scan=scan)
+    (row,) = session_store.get_session_summaries()
+    assert row["affected_units"] == affected
 
 
 @pytest.mark.parametrize(

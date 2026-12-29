@@ -6,7 +6,7 @@ Tools
 -----
 list_incidents        Fault/anomaly sessions in a date or recent window
 get_session_summary   Full detail (diagnosis + actions) for one session
-query_by_equipment    Sessions touching a specific equipment unit
+query_by_equipment    Sessions that examined, or affected, a specific unit
 query_history         Narrative-ready correlated records for a time range
 list_pending_reviews  Unresolved operator insight reviews
 resolve_review        Approve, reject, or defer a pending review
@@ -35,6 +35,8 @@ check_env_file(find_dotenv())  # before load_dotenv: see fieldworks.service_env
 load_dotenv()
 
 from fieldworks.service_logging import setup_logging  # noqa: E402
+
+import topology as _topo_loader  # noqa: E402
 
 setup_logging(__file__, "audit_mcp")
 logger = logging.getLogger(__name__)
@@ -84,6 +86,103 @@ def _ensure_tables() -> None:
 _ensure_tables()
 
 
+# ── Units ──────────────────────────────────────────────────────────────────────
+# Sessions store unit IDs since v3.11.0 and names before that (gh-146). A search
+# takes either and finds both; the answers use names, as operators do.
+
+
+def _load_units() -> list[tuple[str, str]]:
+    """(ID, name) of each unit. Without the topology, a search still matches
+    what is stored, and the answers show it as stored."""
+    try:
+        return [(u.id, u.name) for u in _topo_loader.load().equipment_instances]
+    except Exception as exc:
+        logger.warning("topology not read, so unit IDs and names differ: %s", exc)
+        return []
+
+
+_UNITS = _load_units()
+_NAME_OF = {
+    key.lower(): name for unit in _UNITS for key, name in ((k, unit[1]) for k in unit)
+}
+
+_UNITS_NOTE = (
+    "affected_units null means that the session didn't record them. It never "
+    "means that the unit was healthy."
+)
+
+
+def _unit_names(stored: str | None) -> list[str]:
+    parts = [p.strip() for p in (stored or "").split(",") if p.strip()]
+    return list(dict.fromkeys(_NAME_OF.get(p.lower(), p) for p in parts))
+
+
+def _includes(stored: str | None, unit: str) -> bool:
+    wanted = _NAME_OF.get(unit.strip().lower(), unit.strip()).lower()
+    return wanted in (name.lower() for name in _unit_names(stored))
+
+
+def _session(row: sqlite3.Row) -> dict:
+    """A session with its units by name."""
+    session = dict(row)
+    session["equipment"] = ",".join(_unit_names(session["equipment"]))
+    # Missing until chat-ui has opened an older metrics.db.
+    affected = session.get("affected_units")
+    session["affected_units"] = ",".join(_unit_names(affected)) or None
+    return session
+
+
+_BRIEF = (
+    "session_id",
+    "ts",
+    "user_question",
+    "equipment",
+    "affected_units",
+    "status",
+    "confidence",
+    "mode",
+)
+
+
+def _brief(row: sqlite3.Row) -> dict:
+    session = _session(row)
+    return {k: session[k] for k in _BRIEF}
+
+
+def _for_unit(
+    sessions: list[dict], unit: str, affected_only: bool
+) -> tuple[list[dict], dict]:
+    """The sessions that examined `unit`, or only those it was affected in, and
+    what the reader must know about the ones left out."""
+    examined = [
+        s
+        for s in sessions
+        if _includes(s["equipment"], unit) or _includes(s["affected_units"], unit)
+    ]
+    extra = {}
+    if _UNITS and unit.strip().lower() not in _NAME_OF:
+        extra["unknown_unit"] = (
+            f"This plant has no unit {unit!r}. Its units: "
+            + ", ".join(name for _, name in _UNITS)
+        )
+    if not affected_only:
+        return examined, extra
+    unrecorded = sum(
+        1
+        for s in examined
+        if not s["affected_units"] and s["status"] and "Normal" not in s["status"]
+    )
+    if unrecorded:
+        extra["affected_units_not_recorded"] = {
+            "sessions": unrecorded,
+            "meaning": (
+                f"These sessions also examined {unit} and found a problem, but "
+                "didn't record on which units. It may have been this one."
+            ),
+        }
+    return [s for s in examined if _includes(s["affected_units"], unit)], extra
+
+
 # ── Tools ──────────────────────────────────────────────────────────────────────
 
 
@@ -99,8 +198,7 @@ def list_incidents(date: str = "", hours_back: int = 24) -> str:
         c = _conn()
         if date:
             rows = c.execute(
-                """SELECT session_id, ts, user_question, equipment, status, confidence, mode
-                   FROM session_summaries
+                """SELECT * FROM session_summaries
                    WHERE ts LIKE ? AND status NOT LIKE '%Normal%'
                    ORDER BY ts ASC""",
                 (f"{date}%",),
@@ -110,13 +208,12 @@ def list_incidents(date: str = "", hours_back: int = 24) -> str:
                 datetime.now(timezone.utc) - timedelta(hours=hours_back)
             ).isoformat()
             rows = c.execute(
-                """SELECT session_id, ts, user_question, equipment, status, confidence, mode
-                   FROM session_summaries
+                """SELECT * FROM session_summaries
                    WHERE ts >= ? AND status NOT LIKE '%Normal%'
                    ORDER BY ts ASC""",
                 (cutoff,),
             ).fetchall()
-        incidents = [dict(r) for r in rows]
+        incidents = [_brief(r) for r in rows]
         if not incidents:
             return json.dumps(
                 {
@@ -124,7 +221,9 @@ def list_incidents(date: str = "", hours_back: int = 24) -> str:
                     "message": "No faults or anomalies found in the requested period.",
                 }
             )
-        return json.dumps({"incidents": incidents}, indent=2, default=str)
+        return json.dumps(
+            {"incidents": incidents, "note": _UNITS_NOTE}, indent=2, default=str
+        )
     except Exception as exc:
         return f"Error: {exc}"
 
@@ -143,7 +242,7 @@ def get_session_summary(session_id: str) -> str:
         ).fetchone()
         if not row:
             return json.dumps({"error": f"Session '{session_id}' not found."})
-        summary = dict(row)
+        summary = _session(row)
         actions = c.execute(
             "SELECT * FROM action_events WHERE session_id = ? ORDER BY ts ASC",
             (session_id,),
@@ -155,98 +254,89 @@ def get_session_summary(session_id: str) -> str:
 
 
 @mcp.tool(annotations=_READ)
-def query_by_equipment(equipment_id: str, hours_back: int = 24) -> str:
-    """List all diagnostic sessions involving a specific equipment unit.
+def query_by_equipment(
+    equipment_id: str, hours_back: int = 24, affected_only: bool = False
+) -> str:
+    """List the diagnostic sessions that examined a specific equipment unit.
 
     Args:
-        equipment_id: Equipment instance ID, e.g. "RawWater_01" or "Chlorine_01".
-        hours_back:   Hours of history to scan (default 24).
+        equipment_id:  The unit's name or ID, e.g. "RawWater_01".
+        hours_back:    Hours of history to scan (default 24).
+        affected_only: Only sessions that found a problem on this unit. Sessions
+                       that didn't record their affected units are counted apart.
     """
     try:
         c = _conn()
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours_back)).isoformat()
         rows = c.execute(
-            """SELECT session_id, ts, user_question, equipment, status, confidence, mode
-               FROM session_summaries
-               WHERE equipment LIKE ? AND ts >= ?
-               ORDER BY ts DESC""",
-            (f"%{equipment_id}%", cutoff),
+            "SELECT * FROM session_summaries WHERE ts >= ? ORDER BY ts DESC",
+            (cutoff,),
         ).fetchall()
-        results = [dict(r) for r in rows]
-        if not results:
-            return json.dumps(
-                {
-                    "equipment_id": equipment_id,
-                    "sessions": [],
-                    "message": f"No sessions found for {equipment_id} in the last {hours_back} hours.",
-                }
-            )
-        return json.dumps(
-            {"equipment_id": equipment_id, "sessions": results},
-            indent=2,
-            default=str,
+        sessions, extra = _for_unit(
+            [_brief(r) for r in rows], equipment_id, affected_only
         )
+        answer = {"equipment_id": equipment_id, "sessions": sessions, **extra}
+        if sessions:
+            answer["note"] = _UNITS_NOTE
+        else:
+            found = "affected" if affected_only else "examined"
+            answer["message"] = (
+                f"No session in the last {hours_back} hours is recorded as "
+                f"having {found} {equipment_id}."
+            )
+        return json.dumps(answer, indent=2, default=str)
     except Exception as exc:
         return f"Error: {exc}"
 
 
 @mcp.tool(annotations=_READ)
-def query_history(start: str, end: str, equipment: str = "") -> str:
+def query_history(
+    start: str, end: str, equipment: str = "", affected_only: bool = False
+) -> str:
     """Return narrative-ready session history for a time range.
 
     Each session record includes its correlated action events in causal order:
       fault_detected → diagnosis (+ confidence) → action_proposed → operator_decision → outcome
 
     Args:
-        start:     ISO datetime string for range start (e.g. "2026-05-30T00:00:00Z")
-        end:       ISO datetime string for range end   (e.g. "2026-05-30T23:59:59Z")
-        equipment: Optional equipment ID to filter (e.g. "RawWater_01"); omit for all.
+        start:         ISO datetime string for range start (e.g. "2026-05-30T00:00:00Z")
+        end:           ISO datetime string for range end   (e.g. "2026-05-30T23:59:59Z")
+        equipment:     Optional unit name or ID to filter (e.g. "RawWater_01"); omit for all.
+        affected_only: With equipment, only sessions that found a problem on that
+                       unit. Sessions that didn't record their affected units are
+                       counted apart.
     """
     try:
+        if affected_only and not equipment:
+            return "Error: affected_only needs equipment"
         c = _conn()
+        rows = c.execute(
+            """SELECT * FROM session_summaries
+               WHERE ts BETWEEN ? AND ?
+               ORDER BY ts ASC""",
+            (start, end),
+        ).fetchall()
+        records, extra = [_session(r) for r in rows], {}
         if equipment:
-            summaries = c.execute(
-                """SELECT * FROM session_summaries
-                   WHERE ts BETWEEN ? AND ? AND equipment LIKE ?
-                   ORDER BY ts ASC""",
-                (start, end, f"%{equipment}%"),
-            ).fetchall()
-        else:
-            summaries = c.execute(
-                """SELECT * FROM session_summaries
-                   WHERE ts BETWEEN ? AND ?
-                   ORDER BY ts ASC""",
-                (start, end),
-            ).fetchall()
-
-        records = []
-        for row in summaries:
-            s = dict(row)
+            records, extra = _for_unit(records, equipment, affected_only)
+        for s in records:
             actions = c.execute(
                 "SELECT * FROM action_events WHERE session_id = ? ORDER BY ts ASC",
                 (s["session_id"],),
             ).fetchall()
             s["actions"] = [dict(a) for a in actions]
-            records.append(s)
 
-        if not records:
-            return json.dumps(
-                {
-                    "range": {"start": start, "end": end},
-                    "equipment": equipment or "all",
-                    "sessions": [],
-                    "message": "No sessions found for the requested range.",
-                }
-            )
-        return json.dumps(
-            {
-                "range": {"start": start, "end": end},
-                "equipment": equipment or "all",
-                "sessions": records,
-            },
-            indent=2,
-            default=str,
-        )
+        answer = {
+            "range": {"start": start, "end": end},
+            "equipment": equipment or "all",
+            "sessions": records,
+            **extra,
+        }
+        if records:
+            answer["note"] = _UNITS_NOTE
+        else:
+            answer["message"] = "No sessions found for the requested range."
+        return json.dumps(answer, indent=2, default=str)
     except Exception as exc:
         return f"Error: {exc}"
 
