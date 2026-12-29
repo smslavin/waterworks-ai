@@ -16,6 +16,7 @@ import control
 import metrics
 import model_params
 import session_store
+from session_units import SessionUnits
 from tool_dispatch import ToolCall
 import verdict
 from mcp_client import call_mcp_tool, list_mcp_tools
@@ -323,8 +324,11 @@ Topology builder only works in Single Agent mode.
 Use audit tools to answer questions about past incidents and decisions:
   list_incidents(date, hours_back)             → Recent fault/anomaly sessions
   get_session_summary(session_id)              → Full detail + actions for one session
-  query_by_equipment(equipment_id, hours_back) → Sessions for a specific unit
-  query_history(start, end, equipment)         → Narrative-ready time range query{alarm_history}
+  query_by_equipment(equipment_id, hours_back) → Sessions that examined a specific unit
+  query_history(start, end, equipment)         → Narrative-ready time range query
+The last two take affected_only=true: only sessions that found a problem on the
+unit. A session without affected_units didn't record them. That never means the
+unit was healthy.{alarm_history}
 
 ── Diagnostic output format ───────────────────────────────────────────────────
 When diagnosing a specific piece of equipment, use the FINDINGS block:
@@ -403,8 +407,7 @@ async def run_chat(
     if follow_up:
         cached_system.append({"type": "text", "text": verdict.FOLLOW_UP_INSTRUCTION})
 
-    # Track all tool calls for equipment extraction at session end
-    _tool_calls_made: list[tuple[str, dict]] = []
+    units = SessionUnits(_topo)
     _final_response_text = ""
 
     try:
@@ -502,11 +505,11 @@ async def run_chat(
                         call_tool=call_mcp_tool,
                         action_timeout=_ACTION_TIMEOUT,
                     )
-                    _tool_calls_made.append((call.name, call.args))
                     async for event in call.events():
                         yield json.dumps(event)
                     if call.is_error:
                         error_count += 1
+                    units.see(call.name, call.args, call.result)
                     tool_results.append(
                         {
                             "type": "tool_result",
@@ -592,8 +595,8 @@ async def run_chat(
         )
 
         # Write session summary for compliance audit trail
-        if _final_response_text or _tool_calls_made:
-            equipment = session_store.extract_equipment(_tool_calls_made)
+        if _final_response_text or tool_call_count:
+            units.affect(verdict.parse(_final_response_text))
             read_status = (
                 session_store.follow_up_status
                 if follow_up
@@ -603,7 +606,8 @@ async def run_chat(
             session_store.log_session_summary(
                 session_id=session_id,
                 user_question=user_message,
-                equipment=equipment,
+                equipment=units.examined,
+                affected_units=units.affected,
                 diagnosis=_final_response_text,
                 status=status,
                 confidence=confidence,

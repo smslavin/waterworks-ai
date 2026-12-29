@@ -7,6 +7,7 @@ import pytest
 from fieldworks.memory import SpecialistMemory
 
 import multi_agent_loop
+from session_units import SessionUnits
 from specialist_memory import MAX_CHARS, for_prompt
 
 
@@ -98,7 +99,7 @@ def _run(monkeypatch, reply):
             "s1",
             "m",
             asyncio.Queue(),
-            [],
+            SessionUnits(multi_agent_loop._topology),
         )
     )
     return systems

@@ -8,7 +8,7 @@ import os
 import re
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import AsyncIterator
 
 import anthropic
@@ -18,6 +18,7 @@ import control
 import metrics
 import model_params
 import session_store
+from session_units import SessionUnits
 import specialist_memory
 from tool_dispatch import TOOL_RESULT_MAX_CHARS, ToolCall
 import verdict
@@ -506,7 +507,7 @@ async def _run_specialist(
     session_id: str,
     model: str,
     queue: asyncio.Queue,
-    tool_calls_all: list,
+    session_units: SessionUnits,
     running_state: str = "",
     cascade_id: str | None = None,
     signals: LiveSignals | None = None,
@@ -624,7 +625,6 @@ async def _run_specialist(
                         continue
                     tool_call_count += 1
                     args = dict(block.input)
-                    tool_calls_all.append((block.name, args))
                     audit.log(
                         "tool_call",
                         session_id=session_id,
@@ -662,6 +662,7 @@ async def _run_specialist(
                     )
 
                     signals.see(result)
+                    session_units.see(block.name, args, result)
                     stored = (
                         result
                         if len(result) <= TOOL_RESULT_MAX_CHARS
@@ -697,6 +698,8 @@ async def _run_specialist(
 
     found = _findings(full_text)
     units = _affected_units(session_id, name, found["units"] if found else None)
+    if status not in ("Normal", "Unknown"):
+        session_units.affect_units(units)
 
     # ── Record incident to LadybugDB ──────────────────────────────────────────
     if status not in ("Normal", "Unknown"):
@@ -787,8 +790,8 @@ def _has_live_value(scan: str) -> bool:
 class _CascadeRun:
     """What one Cascade turn produced, filled in by _cascade_rounds."""
 
+    units: SessionUnits
     text: str = ""
-    tool_calls: list[tuple[str, dict]] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
     cache_creation_input_tokens: int = 0
@@ -876,7 +879,6 @@ async def _cascade_rounds(
         tool_results = []
         for block in tool_uses:
             run.tool_call_count += 1
-            run.tool_calls.append((block.name, dict(block.input)))
             call = ToolCall(
                 block.name,
                 dict(block.input),
@@ -887,6 +889,7 @@ async def _cascade_rounds(
             )
             async for event in call.events():
                 yield json.dumps(event)
+            run.units.see(call.name, call.args, call.result)
             tool_results.append(
                 {
                     "type": "tool_result",
@@ -950,7 +953,7 @@ async def _run_cascade_only(
         for m in messages
         if m["role"] in ("user", "assistant")
     ]
-    run = _CascadeRun()
+    run = _CascadeRun(SessionUnits(_topology))
     reads = _LiveReads()
     held = True
     try:
@@ -976,10 +979,13 @@ async def _run_cascade_only(
     if status and held:
         logger.warning("Follow-up verdict %r ignored: no live reading", status)
         status = confidence = None
+    elif not held:
+        run.units.affect(verdict.parse(run.text))
     session_store.log_session_summary(
         session_id=session_id,
         user_question=user_message,
-        equipment=session_store.extract_equipment(run.tool_calls),
+        equipment=run.units.examined,
+        affected_units=run.units.affected,
         diagnosis=run.text,
         status=status,
         confidence=confidence,
@@ -1040,7 +1046,7 @@ async def run_multi_agent(
 
     # ── Fan-out: specialists run in parallel ───────────────────────────────────
     queue = asyncio.Queue()
-    tool_calls_all: list = []  # shared; list.append is GIL-safe across tasks
+    session_units = SessionUnits(_topology)
     signals = LiveSignals(_topology)
 
     tasks = [
@@ -1053,7 +1059,7 @@ async def run_multi_agent(
                 session_id,
                 SPECIALIST_MODEL,
                 queue,
-                tool_calls_all,
+                session_units,
                 running_state=running_state_for(spec["unit_names"]),
                 cascade_id=cascade_id,
                 signals=signals,
@@ -1124,7 +1130,7 @@ async def run_multi_agent(
         if m["role"] in ("user", "assistant")
     ]
     orch_conv = prior_turns + [{"role": "user", "content": orchestrator_user}]
-    run = _CascadeRun()
+    run = _CascadeRun(session_units)
 
     try:
         async for chunk in _cascade_rounds(
@@ -1161,11 +1167,13 @@ async def run_multi_agent(
         concluded = verdict.parse(text_content) if synthesis_note else None
         if concluded:
             overall_status = concluded["status"]
+        session_units.affect(verdict.parse(text_content))
         avg_confidence = round(sum(_confs) / len(_confs), 3) if _confs else None
         session_store.log_session_summary(
             session_id=session_id,
             user_question=user_message,
-            equipment=session_store.extract_equipment(tool_calls_all),
+            equipment=session_units.examined,
+            affected_units=session_units.affected,
             diagnosis=text_content,
             status=overall_status,
             confidence=avg_confidence,

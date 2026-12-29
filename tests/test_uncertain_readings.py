@@ -14,6 +14,7 @@ import pytest
 
 import claude_loop
 import multi_agent_loop
+from session_units import SessionUnits
 
 from fieldworks.agents import (
     OLD_READINGS_INSTRUCTION,
@@ -192,12 +193,14 @@ def test_a_specialist_sees_the_note_with_its_readings_and_in_the_fallback(monkey
         multi_agent_loop.model_params, "assistant_turn", lambda content: content
     )
     model, queue = _Model(), asyncio.Queue()
+    units = SessionUnits(multi_agent_loop._topology)
     intake = next(s for s in multi_agent_loop.SPECIALISTS if s["name"] == "intake")
     asyncio.run(
         multi_agent_loop._run_specialist(
-            intake, "diagnose", model, [], "s", "m", queue, []
+            intake, "diagnose", model, [], "s", "m", queue, units
         )
     )
+    assert units.examined == ["raw_water_pump_1"]
     _, second, fallback = model.asked
     result, note = second[-1]["content"]
     assert result["content"] == scan  # the reading itself is untouched

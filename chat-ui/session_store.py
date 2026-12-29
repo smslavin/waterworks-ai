@@ -26,17 +26,8 @@ _SITE_ID = os.environ.get("SITE_ID", "wtp")
 _lock = threading.Lock()
 logger = logging.getLogger(__name__)
 
-# Built from this plant's own topology.yaml (TOPOLOGY_FILE for an M10
-# second plant), not from one plant's instance names: a hardcoded list gave
-# every session summary at a plant with other equipment `equipment: ""`.
+# This plant's own topology.yaml (TOPOLOGY_FILE for an M10 second plant).
 _topology = _load_topology()
-
-
-def _equipment_re(topology) -> re.Pattern:
-    names = sorted(
-        (i.name for i in topology.equipment_instances), key=len, reverse=True
-    )
-    return re.compile(r"\b(" + "|".join(map(re.escape, names)) + r")\b")
 
 
 def _fault_mode_re(topology) -> re.Pattern:
@@ -50,7 +41,6 @@ def _fault_mode_re(topology) -> re.Pattern:
     return re.compile(r"\b(?:" + "|".join(sorted(phrases)) + r")\b")
 
 
-_EQUIP_RE = _equipment_re(_topology)
 _FAULT_MODE_RE = _fault_mode_re(_topology)
 
 # Keyword fallback for a response with no FINDINGS/SUMMARY block. The
@@ -68,17 +58,7 @@ _ANOMALY_WORDS = (
 _HEURISTIC_CONFIDENCE = {"Fault Detected": 0.7, "Anomaly Detected": 0.6, "Normal": 0.8}
 
 
-# ── Equipment extraction ───────────────────────────────────────────────────────
-
-
-def extract_equipment(tool_calls: list[tuple[str, dict]]) -> list[str]:
-    """Scan tool call args for equipment instance IDs (e.g. RawWater_01)."""
-    found: set[str] = set()
-    for _name, args in tool_calls:
-        for v in args.values():
-            if isinstance(v, str):
-                found.update(_EQUIP_RE.findall(v))
-    return sorted(found)
+# ── Status extraction ──────────────────────────────────────────────────────────
 
 
 def extract_status_single(text: str) -> tuple[str, float | None]:
@@ -168,7 +148,8 @@ def _init_db() -> None:
                 status        TEXT,
                 confidence    REAL,
                 mode          TEXT,
-                site_id       TEXT    NOT NULL DEFAULT 'wtp'
+                site_id       TEXT    NOT NULL DEFAULT 'wtp',
+                affected_units TEXT
             );
             CREATE TABLE IF NOT EXISTS action_events (
                 id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -199,6 +180,11 @@ def _init_db() -> None:
         _add_column_if_missing(
             c, "action_events", "site_id", "site_id TEXT NOT NULL DEFAULT 'wtp'"
         )
+        # NULL means not recorded, never "none affected" (gh-146). Rows from
+        # before this column hold unit names in `equipment`; newer ones hold IDs.
+        _add_column_if_missing(
+            c, "session_summaries", "affected_units", "affected_units TEXT"
+        )
         _add_column_if_missing(c, "action_events", "action_id", "action_id TEXT")
         # The original operator_id was NOT NULL DEFAULT 'operator_01', a
         # placeholder person on every row. Drop that column only, then add
@@ -222,13 +208,16 @@ def log_session_summary(
     status: str | None,
     confidence: float | None,
     mode: str = "single",
+    affected_units: list[str] | None = None,
 ) -> None:
+    """`equipment` and `affected_units` are unit IDs, from SessionUnits."""
     try:
         with _lock, _conn() as c:
             c.execute(
                 """INSERT OR REPLACE INTO session_summaries
-                   (ts, session_id, user_question, equipment, diagnosis, status, confidence, mode, site_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (ts, session_id, user_question, equipment, diagnosis, status, confidence, mode, site_id,
+                    affected_units)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     datetime.now(timezone.utc).isoformat(),
                     session_id,
@@ -239,6 +228,7 @@ def log_session_summary(
                     confidence,
                     mode,
                     _SITE_ID,
+                    ",".join(affected_units) if affected_units else None,
                 ),
             )
             c.commit()
@@ -441,18 +431,6 @@ def get_session_summary(session_id: str) -> dict | None:
         return dict(row) if row else None
 
 
-def get_summaries_by_equipment(equipment: str, hours_back: int = 24) -> list[dict]:
-    cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours_back)).isoformat()
-    with _lock, _conn() as c:
-        rows = c.execute(
-            """SELECT * FROM session_summaries
-               WHERE equipment LIKE ? AND ts >= ?
-               ORDER BY id DESC""",
-            (f"%{equipment}%", cutoff),
-        ).fetchall()
-        return [dict(r) for r in rows]
-
-
 def get_action_events(session_id: str | None = None, limit: int = 50) -> list[dict]:
     with _lock, _conn() as c:
         if session_id:
@@ -466,33 +444,6 @@ def get_action_events(session_id: str | None = None, limit: int = 50) -> list[di
                 "SELECT * FROM action_events ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
         return [dict(r) for r in rows]
-
-
-def get_history(start: str, end: str, equipment: str | None = None) -> list[dict]:
-    """Return session summaries + their action events in causal order (for narrative)."""
-    with _lock, _conn() as c:
-        if equipment:
-            summaries = c.execute(
-                """SELECT * FROM session_summaries
-                   WHERE ts BETWEEN ? AND ? AND equipment LIKE ?
-                   ORDER BY ts ASC""",
-                (start, end, f"%{equipment}%"),
-            ).fetchall()
-        else:
-            summaries = c.execute(
-                "SELECT * FROM session_summaries WHERE ts BETWEEN ? AND ? ORDER BY ts ASC",
-                (start, end),
-            ).fetchall()
-        result = []
-        for row in summaries:
-            s = dict(row)
-            actions = c.execute(
-                "SELECT * FROM action_events WHERE session_id = ? ORDER BY ts ASC",
-                (s["session_id"],),
-            ).fetchall()
-            s["actions"] = [dict(a) for a in actions]
-            result.append(s)
-        return result
 
 
 _init_db()

@@ -1,6 +1,6 @@
 # Plan: Record which units a session examined and which were affected
 
-Issue: #146 · Status: accepted · Accepted: 2026-12-29
+Issue: #146 · Status: done · Accepted: 2026-12-29
 
 ## Intent
 A session summary should say which units the session read and which it found a problem on, as spec v0.9
@@ -79,3 +79,12 @@ defines. An auditor can then find every session that affected a unit.
 - `scripts/verify.sh` ends with `VERIFY OK`
 
 ## Changes during build
+- **`chat-ui/session_units.py` is new.** The plan put this in `session_store.py`, but both loops update
+  it as results come in, so it has its own class. `tool_dispatch.py` didn't have to change.
+- **A topic tree counts for the tags it returned values for.** A model can ask for the values. A tree
+  without them still counts for nothing.
+- **For a query, the units in the rows count, and the units it names only if the rows name none.**
+- **A search for a unit the plant doesn't have says so** and lists the units. Before, part of a name
+  matched, such as `RawWater`.
+- `audit-mcp/topology.py` is new: the same shim the other services have.
+- Two unused search functions in `session_store.py` are gone. They had the old search by part of a name.
