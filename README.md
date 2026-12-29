@@ -474,13 +474,13 @@ The UI is a plant topology graph — no chat input. Diagnosis is triggered by cl
 
 ### Agent memory demo
 
-Requires at least two diagnostic sessions with a non-normal finding to demonstrate cross-session recall.
+Requires a diagnostic session with a non-normal finding.
 
-1. Complete the basic diagnostic demo — get a **Fault Detected** verdict with confidence ≥ 0.7
-2. After the verdict appears, inspect what was stored:
-   - `data/specialist-memory/intake.md` — specialist's timestamped key findings
-   - Query LadybugDB: `python -c "import ladybug as lb; db = lb.Database('data/ladybugdb/fieldworks.db', read_only=True); conn = lb.Connection(db); print(list(conn.execute('MATCH (i:Incident) RETURN i.session_id, i.status, i.confidence LIMIT 5').rows_as_dict()))"`
-3. Click the **RawWater_01** node again — the specialist analysis now opens with *"Accumulated knowledge from prior sessions"* prepended, referencing previous findings without being told about them
+1. Complete the basic diagnostic demo — get a **Fault Detected** verdict
+2. In the **RawWater_01** panel, save an **Operator note** insight, then inspect what was stored:
+   - `data/specialist-memory/intake.md` — your note, with its time
+   - The incident the diagnosis recorded. Query LadybugDB: `python -c "import ladybug as lb; db = lb.Database('data/ladybugdb/fieldworks.db', read_only=True); conn = lb.Connection(db); print(list(conn.execute('MATCH (i:Incident) RETURN i.session_id, i.status, i.confidence LIMIT 5').rows_as_dict()))"`
+3. Click the **RawWater_01** node again — the Intake specialist now has your note in its prompt, without being told about it
 4. In the panel footer, ask: *"Has RawWater_01 had this kind of problem before?"*
 5. To inspect the full equipment history, ask: *"What is the incident history for the intake pumps?"* — the AI calls `get_equipment_history` which queries LadybugDB directly
 
@@ -763,18 +763,18 @@ cd enterprise/orchestrator       && uv run python backend.py  # :8020
 | **LadybugDB** | Knowledge graph — topology, past incidents, observations, operator decision patterns | `data/ladybugdb/fieldworks.db` |
 | **DuckDB (analytical)** | Analytical layer — 90-day rolling window synced from InfluxDB for long-horizon correlations | `data/duckdb/analytical.duckdb` |
 | **DuckDB (knowledge)** | Chunked, embedded facility documentation for RAG — see [Knowledge documents](#knowledge-documents-rag) below | `data/duckdb/knowledge.duckdb` |
-| **Specialist memory files** | Per-specialist markdown — key findings, confidence notes, cross-session anomaly patterns | `data/specialist-memory/<name>.md` |
+| **Specialist memory files** | Per-specialist markdown — the notes operators saved for that specialist | `data/specialist-memory/<name>.md` |
 | **InfluxDB** | Raw sensor time series (already running) | InfluxDB :8086 |
 
 `data/ladybugdb/`, `data/duckdb/`, and `data/specialist-memory/` are gitignored and created automatically on first start. `data/knowledge-docs/` is the exception — it's committed source content (the facility docs themselves), not generated state.
 
 ### What happens per session
 
-**At session start** — each specialist's system prompt is prepended with their accumulated memory file, if one exists. A specialist who has seen cavitation on RawWater_01 twice before enters the session knowing it.
+**At session start** — each specialist's system prompt is prepended with the notes operators saved for it, if there are any: the newest ones, up to 12,000 characters. If older ones are left out, `chat-ui`'s log says how many.
 
 **At session end** — for each non-normal finding:
 - An `Incident` node is written to LadybugDB for each unit that the finding's `Affected units` line lists, linked to that unit and carrying the session ID. A finding without any records none; `chat-ui`'s log says so.
-- If confidence ≥ 0.7, a timestamped entry is appended to the specialist's memory file.
+- Nothing is added to the specialist's memory file. Only an operator adds to it, by saving an **Operator note** insight.
 
 **The Historian specialist** uses `run_correlation` against DuckDB for long-horizon analytical queries — "how often has RawWater_01 pressure dropped below 5 bar in the last 90 days?" — without re-reading raw time series through InfluxDB MCP. DuckDB is a materialized copy synced from InfluxDB on a schedule (`DUCKDB_SYNC_INTERVAL`, default 1 hour); Historian's system prompt directs it to use InfluxDB directly for anything from the last hour. It answers "has this happened before?" from `get_equipment_history`, the 10 newest incidents that name a unit. Historian has read-only access to memory tools — write tools are intentionally excluded and handled by the session coordinator.
 
@@ -792,7 +792,7 @@ v1 scope: text and text-layer PDFs only — scanned/image-only PDFs and CAD/imag
 
 ### Graceful degradation
 
-All three memory calls in `multi_agent_loop.py` are wrapped in `try/except`. If `memory-mcp` is unavailable, diagnostic sessions continue normally — specialists just don't receive prior-session context, and incidents are not recorded. `chat-ui`'s log names each session and unit it couldn't record.
+Both memory calls in `multi_agent_loop.py` are wrapped in `try/except`. If `memory-mcp` is unavailable, diagnostic sessions continue normally — specialists just don't receive prior-session context, and incidents are not recorded. `chat-ui`'s log names each session and unit it couldn't record.
 
 ### Linking incidents from before v3.10.0
 
@@ -805,6 +805,18 @@ uv run python link_incidents.py --apply   # copies the database, then links
 ```
 
 It never edits or deletes an incident, and a second run adds nothing.
+
+### Archiving automatic memory entries from before v3.11.0
+
+Older versions also added an entry to the specialist's memory file after every confident finding. Those entries fill the prompt and often blame a whole area. To move them out and keep what operators saved, stop the stack and run this in each plant's checkout:
+
+```bash
+cd memory-mcp
+uv run python archive_memory.py           # shows what it would move
+uv run python archive_memory.py --apply   # copies the files, then moves the entries
+```
+
+The entries go to `data/specialist-memory/archive/`. Nothing is deleted, and a second run moves nothing.
 
 ### Memory MCP tools
 
@@ -819,8 +831,8 @@ It never edits or deletes an incident, and a second run adds nothing.
 | `record_observation(...)` | Write a persistent specialist observation |
 | `link_incident_precedes(...)` | Create a PRECEDES causality edge between two incidents |
 | `run_correlation(sql)` | SELECT against DuckDB analytical layer |
-| `get_specialist_memory(specialist)` | Read accumulated markdown memory for a specialist |
-| `append_specialist_memory(specialist, content)` | Append a timestamped entry to specialist memory |
+| `get_specialist_memory(specialist)` | Read the whole memory file of a specialist |
+| `append_specialist_memory(specialist, content)` | Append an operator's saved insight, with its time. Never offered to a model |
 | `query_knowledge(query, equipment_id="", top_k=5)` | Semantic search over ingested facility documentation |
 | `ingest_knowledge_docs()` | Manually trigger a re-scan of `data/knowledge-docs/` |
 
@@ -888,6 +900,7 @@ waterworks-ai/
 │   │                         from fieldworks-core; tool definitions; lifespan seed/ingest hooks
 │   ├── topology.py         Loader for topology.yaml (memory-mcp layer)
 │   ├── link_incidents.py   One-time repair: links old incidents to their units
+│   ├── archive_memory.py   One-time cleanup: moves automatic entries out of the memory files
 │   └── requirements.txt
 ├── chat-ui/                Starlette/SSE backend + Vue 3 frontend
 │   ├── backend.py          Routes: /api/chat, /api/health, /api/fault, /api/action/respond, /api/push/*
