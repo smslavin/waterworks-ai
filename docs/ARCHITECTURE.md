@@ -209,6 +209,10 @@ Approval alone executes nothing — the grant does, and it is bound to the
 exact target/attribute/value proposed. A drifted execution call (rounded
 value, different target) is refused, not silently coerced.
 
+This is the `SUPERVISED` flow. In `ADVISORY` a proposal is only recorded and
+shown; see **Trust mode** under
+[Audit log and action_events](#audit-log-and-action_events).
+
 **What a model is offered** is decided by MCP tool annotations
 (`control.requires_approval`, MCP spec defaults): a tool needs approval
 unless it declares `readOnlyHint=true` or `destructiveHint=false`. Only
@@ -316,10 +320,24 @@ audit record and the granted execution's `tool_result` carry the same two
 fields. A pre-gh-82 database's `operator_id NOT NULL DEFAULT 'operator_01'`
 column is dropped on startup, placeholder values and all, and replaced.
 
-**Trust mode.** At startup `backend._log_trust_mode()` writes
-`trust_mode_configured`: always `SUPERVISED`, since the approval flow always
-intercepts, with topology.yaml's `facility.trust_mode` beside it as
-`configured_trust_mode` and a warning if it asks for anything else.
+**Trust mode** (gh-148). `chat-ui/trust.py` reads topology.yaml's
+`facility.trust_mode` once, at import. `SUPERVISED` and `ADVISORY` are honored;
+`COLLABORATIVE` and `AUTONOMOUS` run as `SUPERVISED`. At startup
+`backend._log_trust_mode()` writes `trust_mode_configured` with the mode in
+force and the configured one, and warns if they differ. `/api/site` returns
+both, for the desktop header and the mobile page.
+
+`ToolCall._propose()` asks fieldworks-core's `resolve_disposition()` what to do
+with a proposal. In `ADVISORY` it doesn't wait: the row is settled at once as
+`recommended` / `not_executed`, with `operator_id='trust-mode:advisory'`, and an
+`action_recommended` event shows it without an approve button. Three separate
+guards stop a write in that mode: `control.offered_to_models()` leaves out the
+execution tools, `control.resolve()` makes no grant, and `_execute_if_granted()`
+refuses. `tests/test_trust_mode.py` tests each with the other two off.
+
+core's `PendingActionRegistry` isn't used. It registers only inside a running
+event loop and keeps an entry after the client disconnects, so the waiting list
+stays in `control.py` beside the grants.
 
 ## Multi-plant (M10)
 

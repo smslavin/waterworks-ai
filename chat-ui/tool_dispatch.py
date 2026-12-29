@@ -28,6 +28,14 @@ import audit
 import auth
 import control
 import session_store
+import trust
+from fieldworks.trust import (
+    Disposition,
+    ProposedAction,
+    dispatch_approver,
+    format_decision_result,
+    resolve_disposition,
+)
 
 PROPOSE_ACTION = "control__propose_action"
 
@@ -90,10 +98,18 @@ class ToolCall:
         return self.result[:TOOL_RESULT_MAX_CHARS] + "\n[truncated]"
 
     async def _propose(self) -> AsyncIterator[dict]:
-        """Hold the turn until the operator answers. Approval stamps a
-        one-time grant for exactly this payload (control.resolve); it
-        executes nothing by itself."""
+        """Do what the trust mode says with a proposed action.
+
+        SUPERVISED: hold the turn until the operator answers. Approval stamps
+        a one-time grant for exactly this payload (control.resolve); it
+        executes nothing by itself. ADVISORY: record and show it as a
+        recommendation, and go on."""
         args = self.args
+        disposition = resolve_disposition(trust.MODE)
+        if disposition == Disposition.AUTO_APPROVE:
+            # trust.py runs no mode that does this. A write without a person
+            # must not start here by accident.
+            raise RuntimeError(f"{trust.MODE.value} is not supported")
         proposal = {
             "action_type": args.get("action_type", ""),
             "target": args.get("target", ""),
@@ -101,23 +117,26 @@ class ToolCall:
             "value": args.get("value", ""),
         }
         action_id = str(uuid.uuid4())
-        yield {
-            "type": "action_proposed",
+        action = ProposedAction.from_tool_input(args, action_id)
+        shown = {
             "action_id": action_id,
             "description": args.get("description", ""),
             **proposal,
         }
+        if disposition == Disposition.RECOMMEND_ONLY:
+            self._record_proposal(action)
+            decided = dispatch_approver(trust.MODE, disposition)
+            session_store.log_action_decision(action_id=action_id, **decided)
+            self._audit("action_decision", action_id=action_id, **decided)
+            yield {"type": "action_recommended", **shown}
+            self.result = format_decision_result(action, decided["decision"])
+            return
+
+        yield {"type": "action_proposed", **shown}
         fut = control.register(action_id, {"session_id": self.session_id, **proposal})
         # Recorded before waiting: a restart or a dropped client while the
         # operator decides must not leave the proposal with no row at all.
-        session_store.log_action_proposed(
-            action_id=action_id,
-            session_id=self.session_id,
-            action_type=proposal["action_type"],
-            target=proposal["target"],
-            value=str(proposal["value"]),
-            description=args.get("description", ""),
-        )
+        self._record_proposal(action)
         try:
             decision = await asyncio.wait_for(fut, timeout=self._timeout)
         except asyncio.TimeoutError:
@@ -130,20 +149,29 @@ class ToolCall:
         self._audit("action_decision", action_id=action_id, decision=decision, **who)
         yield {"type": "action_decision", "action_id": action_id, "decision": decision}
 
-        if decision == "approved":
-            self.result = (
-                f"Action approved by operator. Proceed with "
-                f"{proposal['action_type'] or 'action'} on "
-                f"{proposal['target'] or 'target'}."
-            )
-        else:
-            self.result = (
-                f"Action denied by operator ({decision}). "
-                f"No changes will be made to {proposal['target'] or 'target'}."
-            )
+        self.result = format_decision_result(action, decision)
+
+    def _record_proposal(self, action: ProposedAction) -> None:
+        session_store.log_action_proposed(
+            action_id=action.action_id,
+            session_id=self.session_id,
+            action_type=action.action_type,
+            target=action.target,
+            value=action.value,
+            description=action.description,
+        )
 
     async def _execute_if_granted(self) -> None:
-        """Run a control write only against a grant for exactly these args."""
+        """Run a control write only against a grant for exactly these args,
+        and never in ADVISORY."""
+        if trust.advisory():
+            self.result = (
+                "Refused: this plant runs in ADVISORY trust mode, so agents "
+                "can't change anything. Use propose_action to recommend it to "
+                "the operator, who makes the change."
+            )
+            self._audit("unapproved_execution_blocked", tool=self.name, args=self.args)
+            return
         action_id = control.consume_grant(self.session_id, self.name, self.args)
         if action_id is None:
             self.result = (

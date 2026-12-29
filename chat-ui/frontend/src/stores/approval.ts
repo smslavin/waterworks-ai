@@ -10,11 +10,13 @@ export interface PendingApproval {
   specialist: string
   action: string
   impact: string
+  /** ADVISORY trust mode: shown to the operator, with nothing to approve. */
+  recommendation?: boolean
   error?: string
 }
 
 export interface BackendActionProposal {
-  type: 'action_proposed'
+  type: 'action_proposed' | 'action_recommended'
   action_id: string
   description: string
   action_type: string
@@ -45,6 +47,7 @@ export const useApprovalStore = defineStore('approval', () => {
       specialist: node?.specialist ?? 'System',
       action: event.description,
       impact: `${event.action_type}: ${event.target}${attributeSuffix} → ${event.value}`,
+      ...(event.type === 'action_recommended' && { recommendation: true }),
     })
     const ui = useUIStore()
     ui.approvalOpen = true
@@ -53,6 +56,7 @@ export const useApprovalStore = defineStore('approval', () => {
   async function resolve(id: string, decision: 'approve' | 'deny') {
     const item = queue.value.find(a => a.id === id)
     if (!item) return
+    if (item.recommendation) return remove(id) // the backend waits for no answer
 
     try {
       const res = await authFetch('/api/action/respond', {

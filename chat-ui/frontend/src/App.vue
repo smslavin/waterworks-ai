@@ -41,9 +41,13 @@ onMounted(async () => {
         site_name: string
         region_name: string
         grafana_port: number
+        trust_mode?: string
+        configured_trust_mode?: string
       }
       ui.setActiveSite(site.site_name, site.region_name)
       ui.grafanaPort = site.grafana_port
+      ui.trustMode = site.trust_mode ?? ''
+      ui.configuredTrustMode = site.configured_trust_mode ?? ui.trustMode
     }
   } catch { /* backend not running — keep ui.ts defaults */ }
 

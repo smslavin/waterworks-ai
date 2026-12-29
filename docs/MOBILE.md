@@ -12,7 +12,8 @@ copies keep serving the old one.
 
 It is **read-only**. Nothing on it approves actions or resolves reviews; a
 proposal shows as "awaiting approval on the desktop" until its
-`action_decision` arrives.
+`action_decision` arrives. In `ADVISORY` trust mode nothing waits: the last 20
+recommendations are listed under "Recommended" instead.
 
 **Token.** Open `/mobile/?token=<WATERWORKS_API_TOKEN>` once; the page keeps
 the token in localStorage and strips it from the URL. An iOS homescreen
@@ -29,8 +30,8 @@ browser a token stored by either page serves both.
   flow only while reactive mode is on. A queued review is broadcast as
   `insight_review_created`.
 - `GET /api/alerts/recent`: `chat-ui/recent_alerts.py`, an in-memory buffer
-  of the last 50 alarms plus proposals still awaiting approval, fed by
-  `broadcast_alert`, so a phone that slept or reloaded catches up.
+  of the last 50 alarms, proposals still awaiting approval and the last 20
+  recommendations, fed by `broadcast_alert`, so a phone that slept or reloaded catches up.
 
 The desktop uses the same buffer: each time its stream connects or
 reconnects it loads `pending_actions` into the approval dialog (gh-81), and it
@@ -52,7 +53,7 @@ to keep each one full-screen.
 
 `chat-ui/push.py` wakes the installed page for three events: a critical
 alarm, a control action awaiting approval (sent with a 300 s TTL, matching
-the approval timeout) and a newly queued review. `broadcast_alert()` passes
+the approval timeout; in `ADVISORY` a recommendation, 3600 s) and a newly queued review. `broadcast_alert()` passes
 every event to `push.notify()`, which picks those three, does nothing without
 subscribers, and sends from the default executor because `pywebpush` blocks.
 A subscription the push service reports gone (404/410) is dropped.

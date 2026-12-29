@@ -28,7 +28,7 @@ async function deny() {
       @click.stop
     >
       <div class="approval-header">
-        <span class="approval-badge">Pending Approval</span>
+        <span class="approval-badge">{{ approval.recommendation ? 'Recommendation' : 'Pending Approval' }}</span>
         <!-- Always this plant's own site — an operator with multiple plants
              open in different tabs needs this to confirm which plant's
              control-mcp a setpoint change actually targets. See M10 Phase 4. -->
@@ -55,7 +55,11 @@ async function deny() {
         </div>
       </div>
 
-      <div class="approval-footer">
+      <div v-if="approval.recommendation" class="approval-footer">
+        <span class="advisory-note">Advisory mode: nothing was changed. Make the change in the plant's own controls if you agree.</span>
+        <button class="deny-btn" @click="approvals.remove(approval.id)">Close</button>
+      </div>
+      <div v-else class="approval-footer">
         <button class="deny-btn" @click="deny">Deny</button>
         <button class="approve-btn" @click="approve">Approve</button>
       </div>
@@ -171,6 +175,13 @@ async function deny() {
   gap: 8px;
   padding: 10px 14px;
   border-top: 1px solid var(--color-border);
+}
+
+.advisory-note {
+  flex: 3;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--color-text2);
 }
 
 .deny-btn {

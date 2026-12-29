@@ -16,6 +16,7 @@ import control
 import metrics
 import model_params
 import session_store
+import trust
 from session_units import SessionUnits
 from tool_dispatch import ToolCall
 import verdict
@@ -228,8 +229,39 @@ async def _fetch_process_state() -> str:
     return state
 
 
+_CONTROL_ACTIONS = """You can propose and execute process control changes using control tools:
+  propose_action(description, action_type, target, attribute, value)
+    → Presents the action to the operator for explicit approval.
+    → action_type: "setpoint_adjustment" | "fault_clear"
+    → attribute: required for setpoint_adjustment (e.g. "FlowRate"); omit for fault_clear
+    → BLOCKS until the operator approves or denies — do not loop on this call.
+  set_setpoint(target, attribute, value)   → Adjust a process setpoint
+  clear_fault(target)                       → Restore a unit to normal
+
+ALWAYS call propose_action first. Only proceed with set_setpoint or clear_fault
+after the response confirms "Action approved by operator". Never execute a
+control change without prior operator approval in the same session. The
+execution call MUST use the exact same target/attribute/value you proposed —
+the backend only executes calls that match what was approved and refuses
+anything else, even a rounded or reworded resubmission."""
+
+_CONTROL_ACTIONS_ADVISORY = """This plant runs in ADVISORY trust mode: you recommend, and the operator makes
+every change through the plant's own controls. You have no tool that changes it.
+  propose_action(description, action_type, target, attribute, value)
+    → Records your recommendation and shows it to the operator. It doesn't wait
+      for an answer, and nothing is executed.
+    → action_type: "setpoint_adjustment" | "fault_clear"
+    → attribute: required for setpoint_adjustment (e.g. "FlowRate"); omit for fault_clear
+
+Never say or imply that a change was made, approved or scheduled. Say what you
+recommend, and that the operator decides and carries it out."""
+
+
 def build_system_prompt(process_units: str, alarm_history: str) -> str:
     return _SYSTEM_PROMPT_BASE.format(
+        control_actions=(
+            _CONTROL_ACTIONS_ADVISORY if trust.advisory() else _CONTROL_ACTIONS
+        ),
         process_units=process_units,
         alarm_history=alarm_history,
         findings_instruction=verdict.FINDINGS_INSTRUCTION,
@@ -290,21 +322,7 @@ Do not assert a value without first reading it from a tool.
 {old_readings}
 
 ── Control actions ────────────────────────────────────────────────────────────
-You can propose and execute process control changes using control tools:
-  propose_action(description, action_type, target, attribute, value)
-    → Presents the action to the operator for explicit approval.
-    → action_type: "setpoint_adjustment" | "fault_clear"
-    → attribute: required for setpoint_adjustment (e.g. "FlowRate"); omit for fault_clear
-    → BLOCKS until the operator approves or denies — do not loop on this call.
-  set_setpoint(target, attribute, value)   → Adjust a process setpoint
-  clear_fault(target)                       → Restore a unit to normal
-
-ALWAYS call propose_action first. Only proceed with set_setpoint or clear_fault
-after the response confirms "Action approved by operator". Never execute a
-control change without prior operator approval in the same session. The
-execution call MUST use the exact same target/attribute/value you proposed —
-the backend only executes calls that match what was approved and refuses
-anything else, even a rounded or reworded resubmission.
+{control_actions}
 
 ── Topology builder ───────────────────────────────────────────────────────────
 The topology_builder__ tools discover plant equipment automatically from MQTT topics.

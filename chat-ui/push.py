@@ -161,7 +161,7 @@ def message_for(event: dict) -> dict | None:
             "tag": f"critical-{event['instance_id']}-{event.get('attribute')}",
             "ttl": 3600,
         }
-    if kind == "action_proposed" and event.get("action_id"):
+    if kind in ("action_proposed", "action_recommended") and event.get("action_id"):
         what = " · ".join(
             str(event[k])
             for k in ("action_type", "target", "attribute")
@@ -169,12 +169,13 @@ def message_for(event: dict) -> dict | None:
         )
         value = event.get("value")
         return {
-            "title": f"{SITE_NAME}: approval waiting",
+            "title": f"{SITE_NAME}: "
+            + ("approval waiting" if kind == "action_proposed" else "recommendation"),
             "body": (what or "Control action") + (f" → {value}" if value else ""),
             "tag": f"action-{event['action_id']}",
             # Unanswered proposals time out after 5 minutes; a later push
-            # would point at something already settled.
-            "ttl": 300,
+            # would point at something already settled. A recommendation stays.
+            "ttl": 300 if kind == "action_proposed" else 3600,
         }
     if kind == "insight_review_created":
         return {

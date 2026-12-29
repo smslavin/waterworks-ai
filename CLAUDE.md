@@ -111,7 +111,7 @@ Detail: [ARCHITECTURE.md](docs/ARCHITECTURE.md#audit-log-and-action_events). Rul
 - Rotate with `rotate_log()`, never `clear_log()`; the chain must span the rotation. `log()` does it at `AUDIT_MAX_BYTES`. Never read the whole file: use `_tail_lines()`.
 - The enterprise orchestrator writes its own `enterprise/orchestrator/audit.jsonl`, never a plant's (`tests/test_m10_orchestrator_audit.py`).
 - `action_events`: insert the proposal row *before* awaiting the operator; `recover_abandoned_actions()` sweeps stale `pending` rows at startup; denials get the same shape as approvals (`tests/test_action_events.py`).
-- `operator_id`/`auth_method` never name a person (`tests/test_operator_identity.py`). Trust mode is always `SUPERVISED`.
+- `operator_id`/`auth_method` never name a person (`tests/test_operator_identity.py`). Trust mode: `chat-ui/trust.py`.
 
 ## Testing
 

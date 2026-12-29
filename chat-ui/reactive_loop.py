@@ -76,8 +76,11 @@ def _trigger_message(anomaly: dict, deadband_reason: str) -> str:
     )
 
 
+_ACTION_EVENTS = ("action_proposed", "action_decision", "action_recommended")
+
+
 async def _collect_text(gen, broadcast_fn=None) -> str:
-    """Collect 'text' events from run_multi_agent. Forward action_proposed/action_decision via broadcast_fn.
+    """Collect 'text' events from run_multi_agent. Forward _ACTION_EVENTS via broadcast_fn.
 
     The JSON parse and the broadcast are handled separately and deliberately
     not folded into one bare except: a malformed event line is an expected,
@@ -102,7 +105,7 @@ async def _collect_text(gen, broadcast_fn=None) -> str:
         t = evt.get("type")
         if t == "text":
             chunks.append(evt["text"])
-        elif t in ("action_proposed", "action_decision") and broadcast_fn:
+        elif t in _ACTION_EVENTS and broadcast_fn:
             try:
                 n_subs = broadcast_fn(evt)
             except Exception:

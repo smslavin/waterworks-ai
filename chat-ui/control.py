@@ -19,6 +19,8 @@ import hashlib
 import json
 import time
 
+import trust
+
 EXECUTION_TOOLS = {"control__set_setpoint", "control__clear_fault"}
 
 
@@ -46,12 +48,14 @@ def offered_to_models(tools: list[dict]) -> list[dict]:
     """The tools a model may be offered: everything that needs no
     approval, plus the execution tools an approval can unlock. Drops e.g.
     mqtt__write_tag and influxdb__write_point, which could otherwise inject
-    fake readings with no operator in the loop, and _OPERATOR_ONLY."""
+    fake readings with no operator in the loop, and _OPERATOR_ONLY. In
+    ADVISORY nothing can be approved, so the execution tools go too."""
+    approvable = set() if trust.advisory() else EXECUTION_TOOLS
     return [
         t
         for t in tools
         if t["name"] not in _OPERATOR_ONLY
-        and (t["name"] in EXECUTION_TOOLS or not requires_approval(t))
+        and (t["name"] in approvable or not requires_approval(t))
     ]
 
 
@@ -119,14 +123,15 @@ def resolve(action_id: str, decision: str) -> bool:
     """Resolve a pending action Future with 'approved' or 'denied'.
 
     On approval, also stamps a one-time execution grant for the exact payload
-    that was proposed. Returns True if the action was found and resolved.
+    that was proposed, except in ADVISORY, where nothing may be executed.
+    Returns True if the action was found and resolved.
     """
     fut = _pending.pop(action_id, None)
     proposal = _proposals.pop(action_id, None)
     if not fut or fut.done():
         return False
 
-    if decision == "approved" and proposal is not None:
+    if decision == "approved" and proposal is not None and not trust.advisory():
         payload = build_execution_payload(
             proposal.get("action_type", ""),
             proposal.get("target", ""),

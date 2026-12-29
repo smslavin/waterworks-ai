@@ -75,6 +75,18 @@ setInterval(() => {
 
 let siteId = null; // this plant's site_id, from /api/site
 
+// The trust mode in force, and a warning if topology.yaml asks for one that
+// chat-ui doesn't support (gh-148).
+function showTrustMode(mode, configured) {
+  const name = (m) => m.charAt(0) + m.slice(1).toLowerCase();
+  const el = $('trust-mode');
+  el.hidden = !mode;
+  if (!mode) return;
+  const unsupported = configured && configured !== mode;
+  el.textContent = `${name(mode)} mode` + (unsupported ? ` · ${name(configured)} not supported` : '');
+  el.classList.toggle('warn', Boolean(unsupported));
+}
+
 async function loadSite() {
   try {
     const resp = await fetch('/api/site');
@@ -86,6 +98,7 @@ async function loadSite() {
       document.title = `${site.site_name} Mobile`;
     }
     $('region-name').textContent = site.region_name || '';
+    showTrustMode(site.trust_mode, site.configured_trust_mode);
   } catch { /* keep the default header */ }
 }
 
@@ -248,7 +261,7 @@ async function loadAlerts() {
     return; // the connection badge already says the plant is unreachable
   }
   if (!resp.ok) return; // 401 is surfaced by loadReviews' token form
-  const { alerts: recent, pending_actions: pending = [] } = await resp.json();
+  const { alerts: recent, pending_actions: pending = [], recommended_actions: recommended = [] } = await resp.json();
   alerts.forEach(({ el }) => el.remove());
   alerts.clear();
   for (const evt of recent.slice().reverse()) {
@@ -260,23 +273,52 @@ async function loadAlerts() {
   actions.clear();
   pending.forEach(addAction);
   refreshActions();
+
+  recommendations.forEach((el) => el.remove());
+  recommendations.clear();
+  $('recommended-section').hidden = true;
+  recommended.slice().reverse().forEach(addRecommendation);
 }
 
 // ── Actions awaiting approval (read-only) ────────────────────────────────────
 
 const actions = new Map(); // action_id -> element
 
-function addAction(evt) {
-  if (!evt.action_id || actions.has(evt.action_id)) return;
+function actionEl(evt) {
   const el = $('action-tpl').content.firstElementChild.cloneNode(true);
   const what = [evt.action_type, evt.target, evt.attribute].filter(Boolean).join(' · ');
   const value = evt.value !== '' && evt.value != null ? ` → ${evt.value}` : '';
   el.querySelector('.what').textContent = (what || 'Control action') + value;
   el.querySelector('.desc').textContent = evt.description || '';
   stamp(el.querySelector('.when'), evt.ts ? new Date(evt.ts) : new Date());
+  return el;
+}
+
+function addAction(evt) {
+  if (!evt.action_id || actions.has(evt.action_id)) return;
+  const el = actionEl(evt);
   actions.set(evt.action_id, el);
   $('actions').append(el);
   refreshActions();
+}
+
+// ADVISORY trust mode: nothing to approve, newest first.
+const MAX_RECOMMENDATIONS = 20; // as many as the backend keeps
+const recommendations = new Map(); // action_id -> element
+
+function addRecommendation(evt) {
+  if (!evt.action_id || recommendations.has(evt.action_id)) return;
+  const el = actionEl(evt);
+  el.querySelector('.todo').remove();
+  recommendations.set(evt.action_id, el);
+  $('recommended').prepend(el);
+  if (recommendations.size > MAX_RECOMMENDATIONS) {
+    const [oldest] = recommendations.keys();
+    recommendations.get(oldest).remove();
+    recommendations.delete(oldest);
+  }
+  $('recommended-count').textContent = String(recommendations.size);
+  $('recommended-section').hidden = false;
 }
 
 function removeAction(actionId) {
@@ -319,6 +361,9 @@ function handleEvent(evt) {
       break;
     case 'action_proposed':
       addAction(evt);
+      break;
+    case 'action_recommended':
+      addRecommendation(evt);
       break;
     case 'action_decision':
       removeAction(evt.action_id);

@@ -136,6 +136,7 @@ main { padding: 0 16px 32px; max-width: 720px; margin: 0 auto; }
 .diag summary { cursor: pointer; color: var(--accent); font-size: 0.875rem; margin-top: 6px; }
 .diag .content { white-space: pre-wrap; font-size: 0.875rem; margin-top: 6px; }
 
+.warn { color: var(--warning); }
 .action { border-left: 4px solid var(--accent); }
 .action .desc { white-space: pre-wrap; font-size: 0.875rem; }
 .action .desc:empty { display: none; }

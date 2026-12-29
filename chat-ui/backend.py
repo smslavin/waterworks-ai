@@ -50,6 +50,7 @@ import recent_alerts
 import session_store
 import verdict
 import status_heartbeat
+import trust
 import topology as _topo_loader
 
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
@@ -249,6 +250,10 @@ async def site_endpoint(request: Request):
             "site_name": SITE_NAME,
             "region_name": REGION_NAME,
             "grafana_port": GRAFANA_PORT,
+            # The mode in force, and the one topology.yaml asks for: the pages
+            # tell the operator when they differ (gh-148).
+            "trust_mode": trust.MODE.value,
+            "configured_trust_mode": trust.CONFIGURED.upper(),
         }
     )
 
@@ -767,23 +772,23 @@ async def _mqtt_health_check_loop() -> None:
             logger.exception("mqtt health check loop iteration failed")
 
 
-@asynccontextmanager
 def _log_trust_mode() -> None:
-    """Spec Part III: every trust mode configuration is logged on startup.
-    waterworks-ai's approval flow always intercepts, which is SUPERVISED,
-    so that is the mode it records. A topology asking for another mode is
-    named in the record and warned about, never silently honored."""
+    """Spec Part III: every trust mode configuration is logged on startup. A
+    mode that isn't honored is named in the record and warned about, and the
+    pages show it (site_endpoint)."""
     facility = _topology.facility
     configured = facility.trust_mode
-    if configured != "supervised":
+    mode = trust.in_force(configured)
+    if mode.value != configured.upper():
         logger.warning(
-            "topology.yaml sets facility.trust_mode=%s, but waterworks-ai "
-            "implements only supervised; running supervised",
+            "topology.yaml sets facility.trust_mode=%s, which waterworks-ai "
+            "doesn't support; running %s",
             configured,
+            mode.value.lower(),
         )
     audit.log(
         "trust_mode_configured",
-        trust_mode="SUPERVISED",
+        trust_mode=mode.value,
         configured_trust_mode=configured.upper(),
         trust_mode_notes=facility.trust_mode_notes,
         autonomous_notify_channel=facility.autonomous_notify_channel,
@@ -791,6 +796,7 @@ def _log_trust_mode() -> None:
     )
 
 
+@asynccontextmanager
 async def lifespan(app):
     auth.redact_access_log()
     if auth.EXPOSED:
@@ -963,11 +969,13 @@ async def push_unsubscribe_endpoint(request: Request):
 @auth.require
 async def recent_alerts_endpoint(request: Request):
     """What the mobile page missed while disconnected (gh-6): alerts newest
-    first, plus control actions still awaiting approval on the desktop."""
+    first, plus control actions still awaiting approval on the desktop, or
+    recommended in ADVISORY."""
     return JSONResponse(
         {
             "alerts": recent_alerts.recent(),
             "pending_actions": recent_alerts.pending_actions(),
+            "recommended_actions": recent_alerts.recommended_actions(),
         }
     )
 

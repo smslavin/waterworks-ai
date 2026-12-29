@@ -442,7 +442,15 @@ When the AI calls `propose_action`, the backend intercepts it before it reaches 
 
 Both outcomes are recorded in `action_events` with equal fidelity. *"AI proposed increasing chlorine setpoint, operator denied"* is compliance-relevant data. Denials are not second-class events.
 
-Each decision also records who made it, in terms the deployment can stand behind. Nothing here signs in a person, so the record never names one. It says `shared-token` when chat-ui is exposed (the approval proves someone held `WATERWORKS_API_TOKEN`) and `local-console` on loopback (it proves someone could reach the host), both with `auth_method: shared_credential`. A timed-out proposal names no one. At startup chat-ui writes a `trust_mode_configured` record: the approval flow always waits for an operator, so it says `SUPERVISED`.
+Each decision also records who made it, in terms the deployment can stand behind. Nothing here signs in a person, so the record never names one. It says `shared-token` when chat-ui is exposed (the approval proves someone held `WATERWORKS_API_TOKEN`) and `local-console` on loopback (it proves someone could reach the host), both with `auth_method: shared_credential`. A timed-out proposal names no one. At startup chat-ui writes a `trust_mode_configured` record with the mode in force and the one `topology.yaml` asks for.
+
+`facility.trust_mode` in `topology.yaml` decides what happens to a proposed action. The header shows the mode in force. Restart chat-ui after changing it.
+
+| `trust_mode` | What happens |
+|---|---|
+| `supervised` (default) | The flow above: nothing is written until an operator approves |
+| `advisory` | Agents only recommend. The proposal is recorded as `recommended` and shown without an approve button, and no agent can write to the plant. The operator makes the change in the plant's own controls, which still work |
+| `collaborative`, `autonomous` | Not supported yet. They run as `supervised`, and the desktop and mobile pages say so |
 
 ### Setpoint ramping
 

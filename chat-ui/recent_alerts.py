@@ -11,6 +11,9 @@ repeat alarm replaces the old one and moves to the front. The diagnosis
 arrives later, in reactive_warning_update / reactive_critical_update, and is
 patched onto its entry.
 
+Recommendations: in ADVISORY trust mode a proposed action is an
+action_recommended event instead. Nobody answers one, so the newest few stay.
+
 Pending actions: an action_proposed stays here until its action_decision
 (approved, denied or timed_out — tool_dispatch always sends one). Approving
 happens on the desktop; the mobile page only shows that one is waiting.
@@ -25,11 +28,13 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 
 MAX_ALERTS = 50
+MAX_RECOMMENDED = 20
 _ALARM_TYPES = {"reactive_critical", "reactive_warning"}
 _UPDATE_TYPES = {"reactive_warning_update", "reactive_critical_update"}
 
 _alerts: OrderedDict[str, dict] = OrderedDict()
 _pending: OrderedDict[str, dict] = OrderedDict()
+_recommended: OrderedDict[str, dict] = OrderedDict()
 
 
 def _key(event: dict) -> str:
@@ -61,6 +66,11 @@ def record(event: dict) -> None:
     elif kind == "action_proposed" and event.get("action_id"):
         event.setdefault("ts", _now())
         _pending[event["action_id"]] = dict(event)
+    elif kind == "action_recommended" and event.get("action_id"):
+        event.setdefault("ts", _now())
+        _recommended[event["action_id"]] = dict(event)
+        while len(_recommended) > MAX_RECOMMENDED:
+            _recommended.popitem(last=False)
     elif kind == "action_decision":
         _pending.pop(event.get("action_id"), None)
 
@@ -75,6 +85,12 @@ def pending_actions() -> list[dict]:
     return [dict(e) for e in _pending.values()]
 
 
+def recommended_actions() -> list[dict]:
+    """What agents recommended in ADVISORY, newest first."""
+    return [dict(e) for e in reversed(_recommended.values())]
+
+
 def clear() -> None:
     _alerts.clear()
+    _recommended.clear()
     _pending.clear()

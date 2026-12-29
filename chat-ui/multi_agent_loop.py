@@ -18,6 +18,7 @@ import control
 import metrics
 import model_params
 import session_store
+import trust
 from session_units import SessionUnits
 import specialist_memory
 from tool_dispatch import TOOL_RESULT_MAX_CHARS, ToolCall
@@ -244,6 +245,17 @@ _HISTORIAN_MENTION = (
 # build_orchestrator_system() has no knowledge of (by design — the framework
 # builder only knows about topology-derived specialists). Their usage
 # guidance is appended here rather than lost.
+_EXECUTION_GUIDANCE = """After the tool confirms operator approval, call control__set_setpoint or
+control__clear_fault to execute. Never execute without prior approval. The
+execution call MUST use the exact same target/attribute/value you proposed —
+the backend only executes calls that match what was approved and refuses
+anything else, even a rounded or reworded resubmission."""
+
+_ADVISORY_GUIDANCE = """This plant runs in ADVISORY trust mode: the tool records your recommendation and
+shows it to the operator, who makes every change through the plant's own
+controls. You have no tool that changes the plant. Never say or imply that a
+change was made, approved or scheduled."""
+
 _CONTROL_ACTION_GUIDANCE = """
 
 ── Control actions ────────────────────────────────────────────────────────────
@@ -261,11 +273,9 @@ Tool parameters: description (str), action_type ("setpoint_adjustment"|"fault_cl
 target (unit name), attribute (required for setpoint_adjustment, e.g. "FlowRate";
 omit for fault_clear), value (new value or empty string for fault_clear).
 
-After the tool confirms operator approval, call control__set_setpoint or
-control__clear_fault to execute. Never execute without prior approval. The
-execution call MUST use the exact same target/attribute/value you proposed —
-the backend only executes calls that match what was approved and refuses
-anything else, even a rounded or reworded resubmission.
+"""
+
+_REVIEW_QUEUE_GUIDANCE = """
 
 ── Insight review queue ───────────────────────────────────────────────────────
 Operators save insights during node diagnostics. Those flagged requires_review=true
@@ -355,11 +365,18 @@ sentence that you can't get live values, and write no FINDINGS or SUMMARY
 block: the last reported status stands. If the operator asks for a new
 diagnosis, make it from these readings."""
 
-_ORCHESTRATOR_SYSTEM = (
-    _fw_build_orchestrator_system(_fw_build_specialists(_topology), _topology)
-    + _HISTORIAN_MENTION
-    + _CONTROL_ACTION_GUIDANCE
-)
+
+def _orchestrator_system() -> str:
+    return (
+        _fw_build_orchestrator_system(_fw_build_specialists(_topology), _topology)
+        + _HISTORIAN_MENTION
+        + _CONTROL_ACTION_GUIDANCE
+        + (_ADVISORY_GUIDANCE if trust.advisory() else _EXECUTION_GUIDANCE)
+        + _REVIEW_QUEUE_GUIDANCE
+    )
+
+
+_ORCHESTRATOR_SYSTEM = _orchestrator_system()
 
 _SPECIALIST_TOOL_GUIDANCE = """
 ── Tool selection ─────────────────────────────────────────────────────────────
