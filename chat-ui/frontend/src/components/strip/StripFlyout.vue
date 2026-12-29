@@ -59,10 +59,14 @@ const HEALTH_SERVICES = [
 ]
 
 const healthData = ref<Record<string, HealthStatus>>({})
+// Until they load from memory-mcp, critical alarms count as warnings (gh-157).
+// Not a service, so it has a row only while that is so.
+const severitiesMissing = ref(false)
 
 watch(() => ui.activeFlyout, async (key) => {
   if (key !== 'health') return
   HEALTH_SERVICES.forEach(s => { healthData.value[s.key] = 'loading' })
+  severitiesMissing.value = false
   try {
     const resp = await fetch('/api/health')
     if (!resp.ok) throw new Error(`${resp.status}`)
@@ -70,6 +74,7 @@ watch(() => ui.activeFlyout, async (key) => {
     HEALTH_SERVICES.forEach(s => {
       healthData.value[s.key] = data[s.key] === 'ok' ? 'ok' : 'error'
     })
+    severitiesMissing.value = data.alarm_severities === 'error'
   } catch {
     HEALTH_SERVICES.forEach(s => { healthData.value[s.key] = 'error' })
   }
@@ -177,6 +182,10 @@ const activeFaultCount = computed(() =>
             :class="healthData[svc.key] === 'ok' ? 'ok' : healthData[svc.key] === 'error' ? 'err' : 'warn'"
           />
           <span class="health-name">{{ svc.name }}</span>
+        </div>
+        <div v-if="severitiesMissing" class="health-row">
+          <span class="health-dot err" />
+          <span class="health-name">alarm severities not loaded: critical alarms count as warnings</span>
         </div>
       </div>
 

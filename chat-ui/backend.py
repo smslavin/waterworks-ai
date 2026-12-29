@@ -234,6 +234,8 @@ async def health_endpoint(request: Request):
     # connect() call is currently believed to be live, per
     # _connect_mqtt_adapter / _mqtt_health_check_loop.
     health["mqtt_adapter"] = "ok" if _mqtt_adapter_connected else "error"
+    # Until they load, a critical alarm counts as a warning (gh-157).
+    health["alarm_severities"] = "ok" if _monitor_mod.severities_loaded() else "error"
     return JSONResponse(health)
 
 
@@ -637,14 +639,14 @@ async def _ensure_monitor_started() -> "_monitor_mod.AnomalyMonitor":
     .events() stream only when toggled on. Idempotent — safe to call from
     both lifespan and the reactive toggle endpoint.
 
-    monitor.start() no longer awaits _populate_severities itself (its ~24
+    monitor.start() no longer awaits load_severities itself (its ~24
     distinct LadybugDB lookups after dedup) — that's spawned here as a
     tracked background task instead, via the same _spawn_tracked/_bg_tasks
     pattern used for _connect_mqtt_adapter below, so a slow or unreachable
     memory-mcp can no longer stall chat-ui's own startup (lifespan used to
     await this directly, ahead of the MQTT connect). Every attribute uses
-    _DEFAULT_SEVERITY until the background fetch completes — the same
-    fallback already used per-lookup on failure."""
+    _DEFAULT_SEVERITY until its own lookup succeeds; failed ones are retried
+    (gh-157)."""
     global _monitor
     if _monitor is not None:
         return _monitor
@@ -655,8 +657,8 @@ async def _ensure_monitor_started() -> "_monitor_mod.AnomalyMonitor":
         min_duration=_reactive_loop.MIN_DURATION,
     )
     _spawn_tracked(
-        _monitor_mod._populate_severities(aggregator_url),
-        task_name="populate_severities",
+        _monitor_mod.load_severities(aggregator_url),
+        task_name="load_severities",
     )
     await _monitor.start()
     logger.info("Anomaly monitor started (broker=%s)", broker_url)

@@ -61,7 +61,7 @@ describe('StripFlyout', () => {
         ok: true,
         json: () => Promise.resolve({
           aggregator: 'ok', influxdb: 'ok', mqtt: 'ok', simulator: 'ok',
-          audit_mcp: 'ok', control_mcp: 'ok', memory_mcp: 'ok',
+          audit_mcp: 'ok', control_mcp: 'ok', memory_mcp: 'ok', alarm_severities: 'ok',
         }),
       }))
       const { ui, container } = renderFlyout()
@@ -100,6 +100,18 @@ describe('StripFlyout', () => {
       const dots = container.querySelectorAll('.health-dot')
       expect(dots[0]!.classList).toContain('ok')
       expect(dots[6]!.classList).toContain('err')
+    })
+
+    it('shows that the alarm severities have not loaded', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ memory_mcp: 'ok', alarm_severities: 'error' }),
+      }))
+      const { ui, container } = renderFlyout()
+      ui.toggleFlyout('health')
+      await flushPromises()
+      const row = [...container.querySelectorAll('.health-row')].find(r => r.textContent?.includes('alarm severities'))
+      expect(row?.querySelector('.health-dot')?.classList).toContain('err')
     })
 
     it('dots are warn-class (loading) before fetch resolves', async () => {

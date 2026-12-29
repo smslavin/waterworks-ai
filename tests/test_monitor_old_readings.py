@@ -199,3 +199,17 @@ def test_turning_reactive_on_skips_the_events_queued_before(plant, clock):
 
     event = asyncio.run(first_event())
     assert (event["instance_id"], event["attribute"]) == OTHER
+
+
+def test_an_open_alarm_takes_the_severity_that_arrives(plant, monkeypatch):
+    """gh-157: severities can load after the fault began."""
+    meta = {**monitor._NORMAL_MAP[KEY], "severity_above": "warning"}
+    monkeypatch.setitem(monitor._NORMAL_MAP, KEY, meta)
+    plant.others_live()
+    plant.bad(KEY)
+    assert plant.level == "Anomaly Detected"
+
+    meta["severity_above"] = "critical"
+    plant.clock.t += 2
+    plant.bad(KEY)
+    assert plant.level == "Fault Detected"
