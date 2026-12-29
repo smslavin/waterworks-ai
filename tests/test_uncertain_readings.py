@@ -208,7 +208,7 @@ def test_a_specialist_sees_the_note_with_its_readings_and_in_the_fallback(monkey
     assert "RawWater_01: no live reading" in fallback[0]["content"]
 
 
-def _multi_agent_run(monkeypatch, stale, cascade_says):
+def _multi_agent_run(monkeypatch, stale, cascade_says, historian="Fault Detected"):
     """A real run with stub agents. Returns Cascade's input and the saved status."""
     seen = {}
 
@@ -216,7 +216,7 @@ def _multi_agent_run(monkeypatch, stale, cascade_says):
         queue = args[5]
         entries = _signals("RawWater_01", **{"old" if stale else "live": ("Flow",)})
         signals.see(json.dumps({"entries": entries}))
-        status = "Fault Detected" if config["name"] == "historian" else "Normal"
+        status = historian if config["name"] == "historian" else "Normal"
         await queue.put(
             {
                 "type": "specialist_done",
@@ -267,6 +267,32 @@ def test_a_past_fault_on_a_silent_unit_does_not_set_the_status(monkeypatch):
 def test_with_live_readings_the_worst_finding_still_sets_the_status(monkeypatch):
     text, status = _multi_agent_run(monkeypatch, False, SUMMARY)
     assert "no live reading" not in text
+    assert status == "Fault Detected"
+
+
+@pytest.mark.parametrize(
+    "worst_finding, cascade, saved",
+    [
+        # What only Cascade saw across areas counts (gh-159).
+        ("Normal", "Anomaly Detected", "Anomaly Detected"),
+        ("Anomaly Detected", "Fault Detected", "Fault Detected"),
+        # No specialist gave a status.
+        ("Unknown", "Fault Detected", "Fault Detected"),
+        # Cascade playing a finding down doesn't hide it.
+        ("Fault Detected", "Normal", "Fault Detected"),
+        ("Normal", "Normal", "Normal"),
+    ],
+)
+def test_the_worse_of_cascade_and_the_findings_is_saved(
+    monkeypatch, worst_finding, cascade, saved
+):
+    says = f"SUMMARY:\nStatus: {cascade}\nOverview: Checked."
+    _, status = _multi_agent_run(monkeypatch, False, says, historian=worst_finding)
+    assert status == saved
+
+
+def test_without_a_summary_the_worst_finding_is_saved(monkeypatch):
+    _, status = _multi_agent_run(monkeypatch, False, "Both pumps run.")
     assert status == "Fault Detected"
 
 

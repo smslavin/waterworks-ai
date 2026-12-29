@@ -1164,6 +1164,11 @@ async def run_multi_agent(
             for f in findings.values()
             if f.get("status") not in ("Unknown", "Error", None)
         ]
+        # Cascade can find a problem across areas that no specialist reported
+        # (gh-159). One it plays down stays: the worst status is saved.
+        concluded = verdict.parse(text_content)
+        if concluded:
+            _statuses.append(concluded["status"])
         _confs = [
             f.get("confidence", 0.0)
             for f in findings.values()
@@ -1179,12 +1184,11 @@ async def run_multi_agent(
                 else "Normal" if _statuses else "Unknown"
             )
         )
-        # The worst finding may describe a unit whose data has since stopped, so
-        # record what Cascade concluded, as the panel shows it.
-        concluded = verdict.parse(text_content) if synthesis_note else None
-        if concluded:
+        # Except with old readings: the worst finding may describe a unit whose
+        # data has since stopped, so record what Cascade concluded.
+        if synthesis_note and concluded:
             overall_status = concluded["status"]
-        session_units.affect(verdict.parse(text_content))
+        session_units.affect(concluded)
         avg_confidence = round(sum(_confs) / len(_confs), 3) if _confs else None
         session_store.log_session_summary(
             session_id=session_id,
