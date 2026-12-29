@@ -8,6 +8,7 @@ from typing import AsyncIterator
 from openai import AsyncOpenAI
 
 import audit
+import control
 import metrics
 from mcp_client import call_mcp_tool, list_mcp_tools
 
@@ -49,7 +50,7 @@ async def run_chat(
                 ),
             },
         }
-        for t in mcp_tools
+        for t in control.offered_to_models(mcp_tools)
     ]
 
     conv_messages = list(messages)

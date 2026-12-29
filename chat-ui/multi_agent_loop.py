@@ -18,6 +18,7 @@ import control
 import metrics
 import model_params
 import session_store
+import specialist_memory
 from tool_dispatch import TOOL_RESULT_MAX_CHARS, ToolCall
 import verdict
 from claude_loop import (
@@ -520,12 +521,14 @@ async def _run_specialist(
     if running_state:
         system_text += f"\n\nCurrent running state: {running_state}"
 
-    # ── Inject accumulated cross-session memory ───────────────────────────────
+    # ── Inject the specialist's memory, newest entries that fit ───────────────
     try:
         mem_content = await call_mcp_tool(
             "memory__get_specialist_memory", {"specialist": name}
         )
-        if mem_content and not mem_content.startswith("Error") and mem_content.strip():
+        if mem_content.startswith("Error"):
+            mem_content = ""
+        if mem_content := specialist_memory.for_prompt(mem_content, name):
             system_text = (
                 "── Accumulated knowledge from prior sessions ──────────────────\n"
                 + mem_content
@@ -706,24 +709,6 @@ async def _run_specialist(
                 status,
             )
         await _record_incidents(session_id, units, status, confidence, full_text)
-
-    # ── Append key finding to specialist memory ───────────────────────────────
-    if status not in ("Normal", "Unknown") and confidence >= 0.7:
-        where = f" on {', '.join(units)}" if units else ", affected units not given"
-        try:
-            await call_mcp_tool(
-                "memory__append_specialist_memory",
-                {
-                    "specialist": name,
-                    "content": (
-                        f"Session {session_id[:8]}: {status}{where}. "
-                        f"Confidence {confidence}. "
-                        f"Key finding: {full_text[-300:]}"
-                    ),
-                },
-            )
-        except Exception:
-            pass  # non-fatal
 
     latency_ms = int((time.monotonic() - start) * 1000)
     metrics.log_turn(

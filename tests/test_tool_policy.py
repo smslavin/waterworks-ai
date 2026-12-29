@@ -81,6 +81,7 @@ def test_offered_keeps_approvable_writes_and_drops_the_rest():
         _tool("mqtt__write_tag", DESTRUCTIVE),
         _tool("influxdb__write_point", DESTRUCTIVE),
         _tool("memory__seed_discovered_topology", DESTRUCTIVE),
+        _tool("memory__append_specialist_memory", WRITE),  # gh-143
     ]
     offered = {t["name"] for t in control.offered_to_models(tools)}
     assert offered == {

@@ -1,6 +1,6 @@
 # Plan: Keep specialist memory to what operators saved
 
-Issue: #143 · Status: accepted · Accepted: 2026-12-29
+Issue: #143 · Status: done · Accepted: 2026-12-29
 
 ## Intent
 A specialist's memory file should hold what an operator chose to keep, and take a limited part of the
@@ -27,7 +27,7 @@ prompt. Today every confident finding adds an entry, and the whole file goes in 
    the whole file, so nothing is hidden from other readers.
 5. **`memory-mcp/archive_memory.py` moves the old entries.** It works like `link_incidents.py`: a dry
    run by default, and it refuses to run while memory-mcp does. With `--apply` it:
-   - copies the memory folder to `before-archive-<time>/` beside it
+   - copies the files to `before-archive-<time>/` in the memory folder
    - appends the automatic entries to `archive/<specialist>.md` in the memory folder
    - then replaces each file with the entries that are left, in one step
 
@@ -78,3 +78,10 @@ None. Core's `SpecialistMemory.get()` stays as it is.
 - `scripts/verify.sh` ends with `VERIFY OK`
 
 ## Changes during build
+- **Insights are saved under the area's ID, not its name** (`backend._specialist_for_node()`). They went
+  to `Intake.md` while the specialist reads `intake.md`. That only works where file names ignore case,
+  so on Linux an operator's note never reached the specialist.
+- The script's copy goes inside the memory folder and not beside it, so everything stays in one place.
+- **`openai_loop.py` (local models) now uses `control.offered_to_models()` too.** It offered every tool
+  the aggregator lists, the append tool and raw writes included. It still doesn't check for an approval
+  when it calls a control tool. That is older than this issue and needs its own.

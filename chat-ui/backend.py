@@ -97,11 +97,12 @@ _topology_extensions = _topo_loader.load_extensions()
 
 
 def _specialist_for_node(node_id: str) -> str | None:
-    """Return the process-area name (== specialist name) for a given equipment id."""
+    """The specialist covering a unit: its process area's ID, which is the name
+    its memory file is read by. The area's display name can differ."""
     for area in _topology.process_areas:
         instances = _topology.instances_in_area(area.id)
         if any(i.name == node_id for i in instances):
-            return area.name
+            return area.id
     return None
 
 

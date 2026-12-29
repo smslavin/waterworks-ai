@@ -152,11 +152,9 @@ def test_a_normal_finding_records_nothing(diagnose, caplog):
     assert not [r for r in caplog.records if "no incident" in r.getMessage()]
 
 
-def test_the_memory_entry_names_only_the_affected_units(diagnose):
-    [entry] = diagnose(_answer()).memory
-    assert entry["content"].startswith("Session s1: Fault Detected on UV_01. ")
-    [entry] = diagnose(_answer(units=None)).memory
-    assert "Fault Detected, affected units not given. " in entry["content"]
+def test_a_finding_writes_nothing_to_specialist_memory(diagnose):
+    """Only an operator's saved insight goes there (gh-143)."""
+    assert diagnose(_answer()).memory == []
 
 
 @pytest.mark.parametrize(

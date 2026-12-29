@@ -328,13 +328,13 @@ def ingest_knowledge_docs() -> str:
 
 @mcp.tool(annotations=_READ)
 def get_specialist_memory(specialist: str) -> str:
-    """Read accumulated cross-session memory for a specialist. Call at session start."""
+    """Read the whole memory file of a specialist. Call at session start."""
     return specialist_mem.get(specialist)
 
 
 @mcp.tool(annotations=_WRITE)
 def append_specialist_memory(specialist: str, content: str) -> str:
-    """Append a timestamped entry to specialist memory. Call at session end with key findings."""
+    """Append an operator's saved insight to specialist memory, with a timestamp. Not for agents."""
     specialist_mem.append(specialist, content)
     return _dump({"status": "ok"})
 

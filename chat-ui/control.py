@@ -22,6 +22,11 @@ import time
 EXECUTION_TOOLS = {"control__set_setpoint", "control__clear_fault"}
 
 
+# Specialist memory holds only what an operator saves (spec Part IV, gh-143).
+# chat-ui calls this tool for a saved insight; a model never may.
+_OPERATOR_ONLY = {"memory__append_specialist_memory"}
+
+
 def requires_approval(tool: dict) -> bool:
     """True if a call to `tool` needs an operator approval to run.
 
@@ -41,9 +46,12 @@ def offered_to_models(tools: list[dict]) -> list[dict]:
     """The tools a model may be offered: everything that needs no
     approval, plus the execution tools an approval can unlock. Drops e.g.
     mqtt__write_tag and influxdb__write_point, which could otherwise inject
-    fake readings with no operator in the loop."""
+    fake readings with no operator in the loop, and _OPERATOR_ONLY."""
     return [
-        t for t in tools if t["name"] in EXECUTION_TOOLS or not requires_approval(t)
+        t
+        for t in tools
+        if t["name"] not in _OPERATOR_ONLY
+        and (t["name"] in EXECUTION_TOOLS or not requires_approval(t))
     ]
 
 

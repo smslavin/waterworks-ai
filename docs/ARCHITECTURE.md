@@ -154,11 +154,15 @@ model-provider dependency. The orchestrator writes its own audit log,
    (`memory__record_incident`) on each unit its FINDINGS block lists as
    affected (`Affected units`, core 1.13.0). The text isn't searched for
    names, because it also names the healthy units. The Historian reads them
-   back with `memory__get_equipment_history`. Confident findings are appended to
-   that specialist's own long-lived memory file
-   (`memory__append_specialist_memory`), which gets prepended to that
-   specialist's system prompt on its *next* invocation — this is the only
-   cross-session learning mechanism; there is no fine-tuning or RL.
+   back with `memory__get_equipment_history`.
+9. **What an operator saves for a specialist** (an "Operator note" insight,
+   `insights.py`) goes to that specialist's memory file, and into its system
+   prompt from the next session on. Only operators write there (spec Part IV):
+   findings aren't added, and `control.offered_to_models()` keeps
+   `memory__append_specialist_memory` from every model. The prompt gets the
+   newest entries up to 12,000 characters (`specialist_memory.py`), and the
+   log says when older ones are left out. The incident history and these
+   files are the only learning across sessions; there is no fine-tuning or RL.
 
 ## Always-on layers (no operator question required)
 

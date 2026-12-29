@@ -89,7 +89,7 @@ def test_graph_observation_records_with_the_nodes_specialist(env):
     name, args = env["calls"][0]
     assert name == "memory__record_observation"
     assert args["equipment_id"] == "RawWater_01"
-    assert args["specialist"] == "Intake"
+    assert args["specialist"] == "intake"
     assert args["text"] == "bearing noise"
     assert args["session_id"]
 
@@ -99,7 +99,7 @@ def test_specialist_memory_appends(env):
     assert status == 200
     assert env["calls"][0] == (
         "memory__append_specialist_memory",
-        {"specialist": "Intake", "content": "bearing noise"},
+        {"specialist": "intake", "content": "bearing noise"},
     )
 
 
