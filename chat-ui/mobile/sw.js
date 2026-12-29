@@ -5,7 +5,7 @@
 // Bump CACHE when a shell file changes so installed copies pick it up.
 'use strict';
 
-const CACHE = 'waterworks-mobile-v6';
+const CACHE = 'waterworks-mobile-v7';
 const SHELL = [
   './',
   'index.html',

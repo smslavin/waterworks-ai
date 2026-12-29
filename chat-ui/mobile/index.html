@@ -12,13 +12,14 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
   <header class="bar">
     <div>
       <h1 id="site-name">Waterworks</h1>
       <p id="region-name" class="muted"></p>
+      <p id="trust-mode" class="muted" hidden></p>
     </div>
     <span id="conn" class="conn" data-state="connecting" title="Live alert stream">connecting</span>
   </header>
@@ -44,6 +45,12 @@
       <h2>Awaiting approval <span id="action-count" class="count"></span></h2>
       <p class="muted">Cascade is holding its diagnosis until someone approves or denies on the desktop. Unanswered proposals time out after 5 minutes.</p>
       <ul id="actions" class="list"></ul>
+    </section>
+
+    <section id="recommended-section" hidden>
+      <h2>Recommended <span id="recommended-count" class="count"></span></h2>
+      <p class="muted">Advisory mode: nothing was changed. If you agree, make the change in the plant's own controls.</p>
+      <ul id="recommended" class="list"></ul>
     </section>
 
     <section>
@@ -83,7 +90,7 @@
         <time class="muted when"></time>
       </div>
       <p class="desc clamp"></p>
-      <p class="muted">Approve or deny on the desktop.</p>
+      <p class="muted todo">Approve or deny on the desktop.</p>
     </li>
   </template>
 
@@ -98,6 +105,6 @@
     </li>
   </template>
 
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

@@ -6,6 +6,7 @@ import { useUIStore } from '@/stores/ui'
 import ApprovalPill from './ApprovalPill.vue'
 import ModeChip from './ModeChip.vue'
 import ReasoningChip from './ReasoningChip.vue'
+import TrustChip from './TrustChip.vue'
 
 const ui = useUIStore()
 const alarm = useAlarmStore()
@@ -40,6 +41,7 @@ function shortMsg(msg: string): string {
       </div>
       <ApprovalPill v-if="approval.hasPending" />
       <div class="header-divider" />
+      <TrustChip />
       <ModeChip />
       <ReasoningChip />
     </div>

@@ -89,7 +89,7 @@ export function useSSE() {
             } else if (evt.type === 'error') {
               chat.failStream(key, `\n\n*Error: ${evt.error as string}*`)
               finished = true
-            } else if (evt.type === 'action_proposed') {
+            } else if (evt.type === 'action_proposed' || evt.type === 'action_recommended') {
               approval.pushFromBackend(evt as unknown as BackendActionProposal)
             }
           } catch { /* ignore malformed lines */ }

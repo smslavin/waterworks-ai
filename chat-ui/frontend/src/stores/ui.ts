@@ -37,6 +37,10 @@ export const useUIStore = defineStore('ui', () => {
   // GET /api/site alongside activeSite/activeRegion. See IconStrip.vue's
   // openGrafana() for why the host portion is never read from here.
   const grafanaPort = ref(3000)
+  // Trust mode in force, and the one topology.yaml asks for. Empty until
+  // GET /api/site answers.
+  const trustMode = ref('')
+  const configuredTrustMode = ref('')
 
   // Overlays
   const siteNavOpen = ref(false)
@@ -142,7 +146,7 @@ export const useUIStore = defineStore('ui', () => {
   return {
     activeSite,
     activeRegion,
-    grafanaPort,
+    grafanaPort, trustMode, configuredTrustMode,
     activeNodeId,
     activeArea,
     activePanel,

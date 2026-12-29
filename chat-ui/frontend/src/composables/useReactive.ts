@@ -128,7 +128,7 @@ export function useReactive() {
     // approval dialog rather than letting it fall through to the generic alarm
     // handling below (which expects instance_id/attribute and would silently
     // drop it).
-    if (type === 'action_proposed') {
+    if (type === 'action_proposed' || type === 'action_recommended') {
       approval.pushFromBackend(evt as unknown as BackendActionProposal)
       return
     }

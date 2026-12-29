@@ -56,12 +56,18 @@ def test_startup_names_a_mode_it_cannot_honor(monkeypatch, caplog):
         autonomous_notify_channel="mailto:ops@example.com",
         trust_mode_notes="Elevated after review.",
     )
-    # The approval flow always intercepts, so the record says SUPERVISED and
+    # It runs as the stricter SUPERVISED, so the record says that and
     # keeps what the topology asked for beside it.
     assert fields["trust_mode"] == "SUPERVISED"
     assert fields["configured_trust_mode"] == "AUTONOMOUS"
     assert fields["trust_mode_notes"] == "Elevated after review."
-    assert "implements only supervised" in caplog.text
+    assert "doesn't support; running supervised" in caplog.text
+
+
+def test_startup_records_advisory_without_a_warning(monkeypatch, caplog):
+    ((_, fields),) = _startup_records(monkeypatch, trust_mode="advisory")
+    assert fields["trust_mode"] == fields["configured_trust_mode"] == "ADVISORY"
+    assert "doesn't support" not in caplog.text
 
 
 def test_audit_page_shows_who_decided():

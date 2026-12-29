@@ -1,6 +1,6 @@
 # Plan: Use core's trust layer and honor the trust mode
 
-Issue: #148 · Status: accepted · Accepted: 2026-12-29
+Issue: #148 · Status: done · Accepted: 2026-12-29
 
 ## Intent
 chat-ui should do what `facility.trust_mode` says, through `fieldworks.trust`. Today every mode runs as
@@ -85,3 +85,17 @@ SUPERVISED, so a facility that sets ADVISORY gets a system that can still write 
 - `scripts/verify.sh --all` ends with `VERIFY OK`
 
 ## Changes during build
+- **Core's `PendingActionRegistry` isn't used** (decision 6). It registers only inside a running event
+  loop, and the grant tests, which had to stay as they are, register outside one. It also keeps an entry
+  after a client disconnects. `control.py` keeps the waiting list; core supplies the modes, the
+  dispatch, the approver record and the texts.
+- **`session_store.py` and `tests/test_approval_flow.py` didn't change.**
+- **`push.py` and `recent_alerts.py` did.** A recommendation has its own notification title, and the
+  mobile page lists recent ones.
+- **The mode in the header is its own component**, `TrustChip.vue`.
+- **ADVISORY recommends less while the fault still shows.** In live multi-agent runs asked to clear a
+  fault, it recommended the clear in 1 of 9 with faulty readings (SUPERVISED: 7 of 9) and in 4 of 5
+  with recovered ones (5 of 5). Otherwise it told the operator to restore the readings first. A
+  stronger prompt made no clear difference (5 runs each way), so it was left out.
+- **The pages were checked with a separate browser script**, not `scripts/ui-check.mjs`, because the
+  check needed plants set to `advisory` and `collaborative`.

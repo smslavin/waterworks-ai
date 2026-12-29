@@ -144,4 +144,28 @@ describe('ApprovalPanel', () => {
       expect(container.querySelector('.approval-error')?.textContent).toContain('500')
     })
   })
+
+  it('shows a recommendation without a way to approve it', async () => {
+    const { container, approvals, ui } = renderPanel(false)
+    approvals.pushFromBackend({
+      type: 'action_recommended',
+      action_id: 'r1',
+      description: 'Lower the dose',
+      action_type: 'setpoint_adjustment',
+      target: 'Chlorine_01',
+      attribute: 'FlowRate',
+      value: '2.8',
+    })
+    await flushPromises()
+    expect(container.querySelector('.approval-badge')?.textContent).toBe('Recommendation')
+    expect(container.querySelector('.approve-btn')).toBeNull()
+    expect(container.textContent).toContain('nothing was changed')
+
+    // Closing it, either way, sends no decision.
+    await fireEvent.click(container.querySelector('.approval-close')!)
+    await flushPromises()
+    expect(approvals.hasPending).toBe(false)
+    expect(ui.approvalOpen).toBe(false)
+    expect(fetch).not.toHaveBeenCalled()
+  })
 })

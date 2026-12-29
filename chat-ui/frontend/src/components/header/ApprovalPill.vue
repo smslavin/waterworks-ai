@@ -1,7 +1,11 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useUIStore } from '@/stores/ui'
+import { useApprovalStore } from '@/stores/approval'
 
 const ui = useUIStore()
+const approvals = useApprovalStore()
+const recommendation = computed(() => approvals.current?.recommendation)
 
 function onClick() {
   ui.approvalOpen = true
@@ -12,11 +16,11 @@ function onClick() {
   <button
     class="approval-pill"
     :class="{ active: ui.approvalOpen }"
-    title="Pending operator approval"
+    :title="recommendation ? 'Recommended by the agents' : 'Pending operator approval'"
     @click.stop="onClick"
   >
     <span class="pill-dot" />
-    <span>Approval</span>
+    <span>{{ recommendation ? 'Recommendation' : 'Approval' }}</span>
   </button>
 </template>
 
