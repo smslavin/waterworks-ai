@@ -1,12 +1,13 @@
 """The approval path end to end, through each loop that intercepts it (gh-13).
 
-propose_action is intercepted in three places that don't share code:
-single-agent (claude_loop.run_chat), the multi-agent orchestrator, and the
-multi-agent follow-up path (_run_cascade_only). Every test here runs against
-all three.
+A model can act through four loops: single-agent (claude_loop.run_chat), the
+same for local models (openai_loop.run_chat), the multi-agent orchestrator, and
+the multi-agent follow-up path (_run_cascade_only). Every test here runs
+against all four. The local one was missing, and it executed control writes
+with no approval.
 
 Real: control.py (futures and grants), session_store (action_events, in a
-scratch metrics.db), audit.py (a scratch audit.jsonl). Faked: the Anthropic
+scratch metrics.db), audit.py (a scratch audit.jsonl). Faked: the model
 client, which plays a script of tool calls, and the aggregator, which
 records each call that reaches it. The operator answers the way the
 /api/action/respond endpoint does: control.resolve() from outside the loop,
@@ -16,6 +17,7 @@ once the proposal is pending.
 import asyncio
 import contextlib
 import importlib
+import inspect
 import json
 from types import SimpleNamespace
 
@@ -29,6 +31,7 @@ import claude_loop  # noqa: E402
 import control  # noqa: E402
 import metrics  # noqa: E402
 import multi_agent_loop  # noqa: E402
+import openai_loop  # noqa: E402
 import session_store  # noqa: E402
 
 PROPOSE = "control__propose_action"
@@ -130,6 +133,9 @@ class _Model:
         self._turns = iter(script)
         self.messages = self
         self.beta = SimpleNamespace(messages=self)  # client.beta.messages
+        self.chat = SimpleNamespace(  # the OpenAI client's chat.completions
+            completions=SimpleNamespace(create=self._create_openai)
+        )
         self.offered: list[set[str]] = []  # tool names offered, per turn
         self.sent: list[list[dict]] = []  # messages sent, per turn
 
@@ -144,8 +150,28 @@ class _Model:
     async def create(self, **kwargs):
         return self._next(kwargs)
 
+    async def _create_openai(self, **kwargs):
+        """The same turn, as an OpenAI-compatible server streams it."""
+        tools = [t["function"] for t in kwargs.get("tools", [])]
+        message = self._next({**kwargs, "tools": tools})
 
-# ── the three loops ────────────────────────────────────────────────────────
+        async def chunks():
+            for i, block in enumerate(message.content):
+                text = calls = None
+                if block.type == "text":
+                    text = block.text
+                else:
+                    function = SimpleNamespace(
+                        name=block.name, arguments=json.dumps(block.input)
+                    )
+                    calls = [SimpleNamespace(index=i, id=block.id, function=function)]
+                delta = SimpleNamespace(content=text, tool_calls=calls)
+                yield SimpleNamespace(choices=[SimpleNamespace(delta=delta)])
+
+        return chunks()
+
+
+# ── the four loops ─────────────────────────────────────────────────────────
 
 
 async def _no_specialist(
@@ -170,6 +196,14 @@ def _single(model):
     )
 
 
+def _local(model):
+    return openai_loop.run_chat(
+        [{"role": "user", "content": "Lower the chlorine dose"}],
+        "local-test",
+        base_url="http://unused",
+    )
+
+
 def _orchestrator(model):
     return multi_agent_loop.run_multi_agent(
         [{"role": "user", "content": "Lower the chlorine dose"}], "claude-test"
@@ -187,10 +221,11 @@ def _cascade_only(model):
     )
 
 
-@pytest.fixture(params=["single", "orchestrator", "cascade_only"])
+@pytest.fixture(params=["single", "local", "orchestrator", "cascade_only"])
 def loop(request):
     return {
         "single": _single,
+        "local": _local,
         "orchestrator": _orchestrator,
         "cascade_only": _cascade_only,
     }[request.param]
@@ -226,7 +261,9 @@ def _scratch_state(monkeypatch, tmp_path, aggregator):
     with pytest.warns(UserWarning, match="plaintext"):
         importlib.reload(audit)
 
-    monkeypatch.setattr(metrics, "log_turn", lambda **kw: None)
+    # Refuses what the real one would: a missing argument ended every local turn.
+    signature = inspect.signature(metrics.log_turn)
+    monkeypatch.setattr(metrics, "log_turn", lambda **kw: signature.bind(**kw) and None)
 
     async def empty():
         return ""
@@ -236,6 +273,9 @@ def _scratch_state(monkeypatch, tmp_path, aggregator):
         monkeypatch.setattr(mod, "list_mcp_tools", aggregator.list_tools)
         monkeypatch.setattr(mod, "_fetch_process_state", empty)
         monkeypatch.setattr(mod, "_ACTION_TIMEOUT", 5)
+    monkeypatch.setattr(openai_loop, "call_mcp_tool", aggregator.call)
+    monkeypatch.setattr(openai_loop, "list_mcp_tools", aggregator.list_tools)
+    monkeypatch.setattr(openai_loop, "_ACTION_TIMEOUT", 5, raising=False)
     monkeypatch.setattr(claude_loop, "_fetch_fault_history", empty)
     monkeypatch.setattr(multi_agent_loop, "_run_specialist", _no_specialist)
 
@@ -254,6 +294,7 @@ def _run(monkeypatch, loop, script, decision=None, model=None):
     model = model or _Model(script)
     for mod in (claude_loop, multi_agent_loop):
         monkeypatch.setattr(mod.anthropic, "AsyncAnthropic", lambda **kw: model)
+    monkeypatch.setattr(openai_loop, "AsyncOpenAI", lambda **kw: model)
 
     seen_pending = []
 
@@ -392,8 +433,8 @@ def test_denied_action_cannot_execute(monkeypatch, loop, aggregator):
 def test_unanswered_proposal_times_out_and_cannot_execute(
     monkeypatch, loop, aggregator
 ):
-    for mod in (claude_loop, multi_agent_loop):
-        monkeypatch.setattr(mod, "_ACTION_TIMEOUT", 0.05)
+    for mod in (claude_loop, multi_agent_loop, openai_loop):
+        monkeypatch.setattr(mod, "_ACTION_TIMEOUT", 0.05, raising=False)
 
     _run(monkeypatch, loop, [[(PROPOSE, PROPOSAL)], [(SETPOINT, EXACT)]], None)
 
@@ -442,7 +483,7 @@ def test_models_are_offered_the_approval_tools_but_no_raw_writes(
     assert "influxdb__write_point" not in offered
 
 
-# ── one dispatcher for all three loops (gh-24) ─────────────────────────────
+# ── one dispatcher for all four loops (gh-24) ──────────────────────────────
 
 
 def test_denial_reads_the_same_in_every_loop(monkeypatch, loop, aggregator):
@@ -460,9 +501,24 @@ def test_long_tool_results_are_truncated_in_history(monkeypatch, loop, aggregato
     model = _Model([[("audit__list_incidents", {})]])
     events, _ = _run(monkeypatch, loop, [], model=model)
 
-    history_result = model.sent[1][-1]["content"][-1]["content"]
+    history_result = model.sent[1][-1]["content"]
+    if isinstance(history_result, list):  # Anthropic's format
+        history_result = history_result[-1]["content"]
     assert history_result == "x" * 8_000 + "\n[truncated]"
     # The UI event and the audit record keep the full result.
     shown = [e for e in events if e["type"] == "tool_result"]
     assert shown[0]["result"] == "x" * 20_000
     assert [r["result"] for r in _audit("tool_result")] == ["x" * 20_000]
+
+
+def test_a_turn_ends_with_done(monkeypatch, loop, aggregator):
+    events, _ = _run(monkeypatch, loop, [[("audit__list_incidents", {})]])
+    assert events[-1]["type"] == "done"
+    assert not [e for e in events if e["type"] == "error"]
+
+
+def test_every_chat_loop_is_covered_here():
+    """A loop added to backend.py must go through these tests as well."""
+    import backend
+
+    assert set(backend._LOOP_MODULES.values()) == {claude_loop, openai_loop}

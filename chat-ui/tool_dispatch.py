@@ -1,6 +1,9 @@
 """One model tool call, dispatched: the approval intercept, gated control
 writes, and plain MCP calls, with their audit records and UI events.
 
+Every chat loop must use this, openai_loop.py included: it called tools
+itself until v3.11.0, so a local model could write with no approval.
+
 Single-agent mode and both Cascade paths in multi-agent mode used to carry
 their own copy of this (gh-24). The copies had already drifted: the denial
 message read differently by mode, and single-agent wrote no audit record of
