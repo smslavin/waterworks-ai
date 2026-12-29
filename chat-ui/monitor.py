@@ -3,14 +3,15 @@ topology normal ranges.
 
 Severity comes from LadybugDB via memory-mcp's get_severity_for_attribute
 tool (fieldworks-core#6/#7) rather than static topology.yaml alarm_lo/
-alarm_hi config — fetched once at startup (see _populate_severities), not
+alarm_hi config — fetched at startup (see load_severities), not
 per-message, so the synchronous _on_message callback never needs to await.
 
-_populate_severities is *not* awaited by AnomalyMonitor.start() — the caller
+load_severities is *not* awaited by AnomalyMonitor.start() — the caller
 (backend.py's lifespan) spawns it as a tracked background task instead, so a
 slow/unreachable memory-mcp doesn't stall chat-ui's own startup (see
-backend.py's _ensure_monitor_started). Until it completes, every attribute
-uses _DEFAULT_SEVERITY, same fallback as any single lookup failing.
+backend.py's _ensure_monitor_started). Until a severity has loaded, its
+attribute uses _DEFAULT_SEVERITY, and /api/health reports alarm_severities
+as an error.
 """
 
 import asyncio
@@ -19,6 +20,7 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Iterable
 
 import paho.mqtt.client as mqtt
 
@@ -34,7 +36,9 @@ PLANT_TOPIC_ROOT = os.environ.get("PLANT_TOPIC_ROOT", "Plant/WTP")
 SIGNAL_SILENT_AFTER = float(os.environ.get("SIGNAL_SILENT_AFTER", "60"))
 
 _topology = _load_topology()
-_DEFAULT_SEVERITY = "warning"  # used until _populate_severities() completes
+_DEFAULT_SEVERITY = "warning"  # used until load_severities() has the real one
+SEVERITY_RETRY_SECONDS = 10.0
+_severities_loaded = False
 
 
 def _build_normal_map() -> dict[tuple, dict]:
@@ -71,59 +75,89 @@ def _is_silent(last_seen: float, now: float) -> bool:
     return 0 < SIGNAL_SILENT_AFTER < now - last_seen
 
 
-async def _populate_severities(aggregator_url: str) -> None:
-    """Fetch real severities from LadybugDB via memory-mcp. Call once at
-    monitor startup (spawned as a background task by the caller — see the
-    module docstring), so _NORMAL_MAP gets real severities without gating
-    anything else on the fetch.
+async def load_severities(aggregator_url: str) -> None:
+    """Fetch every severity, and ask again for the ones that failed until each
+    has an answer. chat-ui usually starts before memory-mcp is ready, and an
+    alarm on the default severity may be a critical one (gh-157)."""
+    global _severities_loaded
+    _severities_loaded = False
+    failed = await _populate_severities(aggregator_url)
+    if failed:
+        logger.warning(
+            "%d alarm severities not loaded: those alarms count as %r. "
+            "Trying again every %.0fs",
+            len(failed),
+            _DEFAULT_SEVERITY,
+            SEVERITY_RETRY_SECONDS,
+        )
+    while failed:
+        await asyncio.sleep(SEVERITY_RETRY_SECONDS)
+        # One first, a different one each time: while memory-mcp is down, every
+        # failed call is a line in the log.
+        probe, *rest = failed
+        if await _populate_severities(aggregator_url, [probe]):
+            failed = [*rest, probe]
+        else:
+            failed = await _populate_severities(aggregator_url, rest)
+    _severities_loaded = True
+    logger.info("Alarm severities loaded")
+
+
+def severities_loaded() -> bool:
+    return _severities_loaded
+
+
+async def _populate_severities(
+    aggregator_url: str, lookups: Iterable[tuple[str, str, str]] | None = None
+) -> list[tuple[str, str, str]]:
+    """Ask memory-mcp once for each severity in lookups (default: all of them)
+    and put the answers in _NORMAL_MAP. Returns the lookups that failed.
 
     Severity is keyed by (type_id, attr_id) in LadybugDB, not by equipment
     instance — every instance of the same equipment type shares one answer.
     _NORMAL_MAP is indexed per-instance (that's the key _on_message needs
     for its MQTT-topic lookup), so looping over it directly would ask the
     same (type_id, attr_id, condition) question once per instance instead of
-    once per distinct type. Dedupe to the distinct pairs before calling out,
-    then fan each cached answer back out to every instance sharing it — on
-    the current topology this cuts the call count roughly in half (~50
-    lookups down to the ~24 that are actually distinct).
+    once per distinct type. Ask per distinct type, then fan each answer back
+    out to every instance sharing it — on the current topology this cuts the
+    call count roughly in half (~50 lookups down to the ~24 that are actually
+    distinct).
     """
-    unique_pairs = {(meta["type_id"], meta["attr_id"]) for meta in _NORMAL_MAP.values()}
-    # (type_id, attr_id, condition) -> severity
-    severity_cache: dict[tuple, str] = {}
-    for type_id, attr_id in unique_pairs:
-        for condition in ("below_min", "above_max"):
-            try:
-                raw = await call_mcp_tool(
-                    "memory__get_severity_for_attribute",
-                    {
-                        "type_id": type_id,
-                        "attr_id": attr_id,
-                        "condition": condition,
-                    },
-                    aggregator_url,
-                )
-                severity = json.loads(raw)
-                if severity:
-                    severity_cache[(type_id, attr_id, condition)] = severity
-            except Exception as e:
-                logger.warning(
-                    "severity fetch failed for type_id=%s attr_id=%s (%s): %s "
-                    "— using default %r",
-                    type_id,
-                    attr_id,
-                    condition,
-                    e,
-                    _DEFAULT_SEVERITY,
-                )
+    if lookups is None:
+        lookups = {
+            (meta["type_id"], meta["attr_id"], condition)
+            for meta in _NORMAL_MAP.values()
+            for condition in ("below_min", "above_max")
+        }
+    severities: dict[tuple, str] = {}
+    failed = []
+    for lookup in lookups:
+        type_id, attr_id, condition = lookup
+        try:
+            raw = await call_mcp_tool(
+                "memory__get_severity_for_attribute",
+                {"type_id": type_id, "attr_id": attr_id, "condition": condition},
+                aggregator_url,
+            )
+            # A failed call returns "Error...", which isn't JSON. null is an
+            # answer: no fault mode covers this one, so it keeps the default.
+            severity = json.loads(raw)
+        except Exception as e:
+            logger.debug("severity lookup %s failed: %s", lookup, e)
+            failed.append(lookup)
+            continue
+        if severity:
+            severities[lookup] = severity
 
     for meta in _NORMAL_MAP.values():
         pair = (meta["type_id"], meta["attr_id"])
-        below = severity_cache.get((*pair, "below_min"))
+        below = severities.get((*pair, "below_min"))
         if below:
             meta["severity_below"] = below
-        above = severity_cache.get((*pair, "above_max"))
+        above = severities.get((*pair, "above_max"))
         if above:
             meta["severity_above"] = above
+    return failed
 
 
 class AnomalyMonitor:
@@ -276,6 +310,8 @@ class AnomalyMonitor:
                         # Back in significant violation — cancel any pending recovery
                         self._window[key].pop("recovery_start", None)
                         self._window[key]["value"] = value
+                        # It may have loaded since the violation began.
+                        self._window[key]["severity"] = severity
                         elapsed = now - self._window[key]["violation_start"]
                         # Re-queue every min_duration seconds while the fault persists.
                         # The reactive loop's _can_trigger (cooldown + _active) handles
@@ -326,7 +362,7 @@ class AnomalyMonitor:
 
     async def start(self):
         self._loop = asyncio.get_event_loop()
-        # _populate_severities is intentionally not awaited here — see the
+        # load_severities is intentionally not awaited here — see the
         # module docstring. The caller (backend.py's _ensure_monitor_started)
         # spawns it as a tracked background task so a slow/unreachable
         # memory-mcp only delays real severities, not chat-ui's own startup

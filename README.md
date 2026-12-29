@@ -625,6 +625,8 @@ ISA-18.2 severity router
 
 **Severity is defined in `topology.yaml`** per attribute and direction (`alarm_lo` / `alarm_hi`). Values are `advisory`, `warning`, or `critical`. The routing logic reads severity from the anomaly dict — no hardcoding.
 
+chat-ui reads the severities from memory-mcp when it starts, and asks again every 10 seconds for any it couldn't get. Until they load, a critical alarm is handled as a warning, and **Service Health** says so.
+
 ### Enabling reactive mode
 
 Reactive monitoring is opt-in and requires multi-agent mode to be active in the UI.
